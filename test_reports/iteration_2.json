@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only regression testing of the redesigned kiosk splash + admin PIN escape flow. All 5 requested scenarios PASS on the Expo web preview at mobile viewport 375x667. Branded splash renders correctly with 'SR' badge, 'SuriRent Kiosk' title, 'Bezig met laden…' subtitle and small spinner (testID='kiosk-loading'). Admin escape hatch still works despite splash overlay: 5 taps on the invisible top-left 64x64 Pressable within 3s opens the PIN modal (confirms pointerEvents='none' on the overlay works as intended). Wrong PIN (9999) surfaces 'Onjuiste pincode' via testID='admin-pin-error'. Correct PIN (1234) closes the modal, renders testID='kiosk-unlocked-bar' with testID='resume-kiosk-button'. testID='admin-pin-cancel' cleanly dismisses the PIN sheet. One minor RN-web deprecation warning observed (see react_native_issues).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {
+        "component": "kiosk-loading Animated.View",
+        "issue": "Console warning: 'props.pointerEvents is deprecated. Use style.pointerEvents'. The pointerEvents prop is passed directly on the Animated.View at /app/frontend/app/index.tsx:180 — move it into the style object (styles.loadingOverlay already sets pointerEvents:'none' at line 288, so the JSX prop is redundant and can simply be removed)."
+      }
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional cleanup: remove the redundant `pointerEvents=\"none\"` JSX prop at /app/frontend/app/index.tsx:180 (styles.loadingOverlay already sets pointerEvents in the StyleSheet at line 288) to silence the RN-web deprecation console warning. Non-blocking; behavior is correct."
+  ],
+  "critical_code_review_comments": [
+    "Splash overlay uses `pointerEvents='none'` both as JSX prop (line 180) and inside StyleSheet (line 288) — duplicated; keep the style one, drop the prop.",
+    "index.tsx is 440 lines and mixes screen logic + a large StyleSheet; still manageable but could be split (styles.ts, PinModal.tsx) if it grows further. Not required now."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% (5/5 scenarios pass)"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Kiosk is web-testable only for splash rendering + admin PIN overlay flow. The WebView native onLoadProgress/onLoadEnd events don't fire in react-native-webview's web polyfill, so the splash stays on screen on web — do NOT flag this as a bug. Admin flow selectors used successfully: [data-testid='admin-tap-zone'] (5x clicks with 150ms between), [data-testid='admin-pin-modal'], [data-testid='admin-pin-input'] (fill), [data-testid='admin-pin-submit'], [data-testid='admin-pin-error'], [data-testid='admin-pin-cancel'], [data-testid='kiosk-unlocked-bar'], [data-testid='resume-kiosk-button']. Default admin PIN = 1234 (from /app/memory/test_credentials.md).",
+  "rca_of_issue": "N/A — no bugs found. Original splash-looks-out-of-place complaint is resolved by the branded overlay; screenshots confirm it now renders SR badge + SuriRent Kiosk brand + Dutch loading subtitle + spinner in the kiosk theme."
+}

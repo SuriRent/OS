@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   AppState,
   AppStateStatus,
   BackHandler,
@@ -37,12 +38,29 @@ export default function KioskScreen() {
   const webRef = useRef<WebView>(null);
   const tapCount = useRef(0);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fade = useRef(new Animated.Value(1)).current;
+  const overlayHidden = useRef(false);
 
-  const [loading, setLoading] = useState(true);
+  const [overlayMounted, setOverlayMounted] = useState(true);
   const [pinVisible, setPinVisible] = useState(false);
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+
+  // Fade the splash out as soon as the page is mostly rendered, so a slow
+  // remote site never leaves the user staring at a spinner.
+  const hideOverlay = useCallback(() => {
+    if (overlayHidden.current) return;
+    overlayHidden.current = true;
+    Animated.timing(fade, {
+      toValue: 0,
+      duration: 350,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) setOverlayMounted(false);
+    });
+  }, [fade]);
+
 
   // ---- Kiosk lock lifecycle ---------------------------------------------
   const enterKiosk = useCallback(async () => {
@@ -146,18 +164,29 @@ export default function KioskScreen() {
         allowFileAccessFromFileURLs
         allowUniversalAccessFromFileURLs
         // Standard WebView error page on network failure (per requirement).
-        onLoadStart={() => setLoading(true)}
-        onLoadEnd={() => setLoading(false)}
+        onLoadProgress={({ nativeEvent }) => {
+          if (nativeEvent.progress >= 0.65) hideOverlay();
+        }}
+        onLoadEnd={hideOverlay}
         pullToRefreshEnabled={false}
         bounces={false}
         overScrollMode="never"
       />
 
-      {loading && (
-        <View style={styles.loadingOverlay} testID="kiosk-loading">
-          <Text style={styles.brandTitle}>SuriRent Kiosk</Text>
-          <ActivityIndicator size="large" color={colors.brandPrimary} />
-        </View>
+      {overlayMounted && (
+        <Animated.View
+          style={[styles.loadingOverlay, { opacity: fade }]}
+          testID="kiosk-loading"
+        >
+          <View style={styles.loadingLogo}>
+            <Text style={styles.loadingLogoText}>SR</Text>
+          </View>
+          <View style={styles.loadingTextWrap}>
+            <Text style={styles.brandTitle}>SuriRent Kiosk</Text>
+            <Text style={styles.loadingSubtitle}>Bezig met laden…</Text>
+          </View>
+          <ActivityIndicator size="small" color={colors.brandPrimary} />
+        </Animated.View>
       )}
 
       {/* Invisible admin tap zone in the top-left corner. */}
@@ -254,12 +283,37 @@ const useStyles = makeStyles((colors) => ({
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
-    gap: 24,
+    gap: 20,
     pointerEvents: "none",
+  },
+  loadingLogo: {
+    width: 96,
+    height: 96,
+    borderRadius: 28,
+    backgroundColor: colors.surfaceSecondary,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: colors.brandPrimary,
+  },
+  loadingLogoText: {
+    color: colors.brandPrimary,
+    fontSize: 40,
+    fontWeight: "900",
+    letterSpacing: 1,
+  },
+  loadingTextWrap: {
+    alignItems: "center",
+    gap: 4,
+  },
+  loadingSubtitle: {
+    color: colors.muted,
+    fontSize: 14,
+    fontWeight: "500",
   },
   brandTitle: {
     color: colors.onSurface,
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: "800",
     letterSpacing: 0.5,
   },

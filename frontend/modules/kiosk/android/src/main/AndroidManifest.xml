@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Re-launch the kiosk automatically when the device finishes booting.
+         (The app is also set as the default HOME launcher, which is the
+         primary auto-start mechanism; this receiver is a redundancy.) -->
+    <receiver
+      android:name=".KioskBootReceiver"
+      android:enabled="true"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

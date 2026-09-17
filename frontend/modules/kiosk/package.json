@@ -1,0 +1,6 @@
+{
+  "name": "kiosk",
+  "version": "0.1.0",
+  "description": "Native kiosk helpers (screen pinning / lock task) for SuriRent Kiosk",
+  "main": "index.ts"
+}

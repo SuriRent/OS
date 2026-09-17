@@ -1,0 +1,46 @@
+# SuriRent Kiosk — PRD
+
+## Original problem statement
+Android kiosk-launcher app in React Native (Expo). Requirements:
+- Auto-start when the device powers on.
+- Open `https://app.surirent.sr/kewalbansing/kiosk` directly in a fullscreen WebView with no address bar or browser chrome.
+- Locked in kiosk mode (no home/back/app switching) via Android task locking.
+- Set as the default launcher so Home button keeps the kiosk on screen.
+- Keep the screen always on (wake lock).
+- App name: SuriRent Kiosk.
+
+## User choices
+- Kiosk lock level: **Screen Pinning** (light lock, user-bypassable) via `startLockTask()` (system "Pin app?" prompt, no device-owner provisioning required).
+- Admin escape: hidden **5-tap top-left corner + PIN** (default `1234`).
+- WebView needs: basic view + **camera/microphone** + **file upload/download**.
+- Offline: show the **standard WebView error page**.
+- User acknowledged native kiosk features do NOT work in Expo Go — only in a real Android build.
+
+## Architecture
+- Expo Router single screen: `app/index.tsx` = fullscreen `react-native-webview` + admin PIN overlay.
+- `expo-keep-awake` `useKeepAwake()` → screen stays on.
+- Local Expo native module `modules/kiosk` (Kotlin): `startPinning()`, `stopPinning()`, `isPinned()` around Android lock task. Accessed via crash-proof wrapper `src/kiosk/native.ts` using `requireOptionalNativeModule` (no-op in Expo Go/web).
+- Config plugin `plugins/withKioskLauncher.js`: adds permissions (INTERNET, CAMERA, RECORD_AUDIO, WAKE_LOCK, RECEIVE_BOOT_COMPLETED, etc.) and registers MainActivity as HOME launcher (`android.intent.category.HOME`), `launchMode=singleTask`.
+- Boot auto-start: primary mechanism = being the default HOME launcher (Android launches it at boot); redundancy = `KioskBootReceiver` in the module manifest.
+- Theme: dark navy kiosk chrome + SuriRent orange accent in `src/theme.ts`.
+
+## Implemented (2026-06)
+- [x] Fullscreen chromeless WebView to the kiosk URL.
+- [x] Wake lock.
+- [x] Screen pinning start/stop native module + foreground re-assert.
+- [x] Hardware back button trapped.
+- [x] Hidden 5-tap + PIN admin exit; "Kiosk hervatten" re-lock.
+- [x] HOME launcher + boot receiver config for auto-start.
+- [x] Camera/mic auto-grant + file upload/download WebView flags.
+- [x] App renamed to "SuriRent Kiosk".
+
+## Deployment / device setup (required for kiosk to work)
+1. Publish (top-right) → generate an Android build (APK/AAB).
+2. Install on the device; open once and confirm the screen-pinning prompt.
+3. Set SuriRent Kiosk as the **default Home app** (Settings → Home app) so Home button stays in kiosk and it auto-starts on boot.
+4. For a fully un-bypassable lock (no pin-exit gesture), provision the app as **device owner** via ADB/QR — future enhancement, not in current "light lock" scope.
+
+## Backlog
+- P1: Configurable kiosk URL + PIN from a hidden admin settings screen.
+- P2: Optional device-owner (DPC) mode for hard lock task without the pin-exit gesture.
+- P2: Auto-reload/heartbeat when the page crashes or loses connection.

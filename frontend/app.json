@@ -12,7 +12,9 @@
       "bundleIdentifier": "com.emergent.kiosklauncher.gw0m9m",
       "infoPlist": {
         "NSCameraUsageDescription": "Kiosk gebruikt de camera voor scannen",
-        "NSMicrophoneUsageDescription": "Kiosk gebruikt de microfoon voor gesprekken"
+        "NSMicrophoneUsageDescription": "Kiosk gebruikt de microfoon voor gesprekken",
+        "NSPhotoLibraryUsageDescription": "Kiosk gebruikt foto's voor uploaden",
+        "NSPhotoLibraryAddUsageDescription": "Kiosk bewaart bestanden in je fotobibliotheek"
       }
     },
     "android": {

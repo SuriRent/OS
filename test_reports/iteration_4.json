@@ -1,0 +1,43 @@
+{
+  "summary": "Backend-only deployment hardening verified. 6/6 pytest tests pass. GET /health returns 200 {\"status\":\"ok\"} on the backend service (http://localhost:8001/health). GET /api/ returns {\"message\":\"Hello World\"}. GET /api/status returns a JSON list. POST /api/status with {\"client_name\":\"TEST_pytest_client\"} returns 200 with id/client_name/timestamp and the record is persisted (verified via subsequent GET). Additionally, POST /api/status with empty body correctly returns 422. IMPORTANT INGRESS NOTE: the /health endpoint is NOT reachable via the public preview URL (EXPO_PUBLIC_BACKEND_URL) because the Kubernetes ingress only routes /api/* to the backend service; any non-/api path is served by the Expo frontend and returns HTML with 200. Deployment/runtime probes must target the backend service directly (port 8001) or the /health rule must be added to the ingress.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /health",
+        "issue": "Endpoint works on backend service (localhost:8001) but is unreachable via the public preview URL because ingress only forwards /api/* to backend. External GET https://kiosk-launcher-5.preview.emergentagent.com/health returns text/html (Expo app) with 200. If deployment probes hit through the public URL, they will not validate backend health. Consider (a) adding /health to ingress backend routes, or (b) mounting the endpoint under /api/health, or (c) documenting that probes target the internal service on port 8001."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_health_and_status.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Decide on deployment probe strategy for /health: either route /health at the ingress to port 8001, or also expose it as /api/health so it is reachable through the standard public routing, or document that the probe targets the backend service internally.",
+    "server.py uses datetime.utcnow() (deprecated in Python 3.12+); consider datetime.now(timezone.utc). Non-blocking."
+  ],
+  "critical_code_review_comments": [
+    "server.py L18-L20: uses os.environ['MONGO_URL']/['DB_NAME'] (fail-fast) which is correct.",
+    "server.py L33: datetime.utcnow() is deprecated in Python 3.12+; prefer datetime.now(timezone.utc).",
+    "server.py L45: input.dict() is Pydantic v1 style; on Pydantic v2 use input.model_dump(). Currently still works but emits a deprecation warning.",
+    "server.py L60-62: /health handler is correctly registered at app root (not under api_router prefix). Returns JSON as expected.",
+    "CORS is wide-open (allow_origins=['*']) — acceptable for kiosk/dev but flag for production hardening."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_health_and_status.py (new)",
+    "/app/test_reports/pytest/pytest_results.xml (generated)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "N/A (backend-only run)"},
+  "seed_data_creation": "One TEST_ prefixed status_checks doc created via POST /api/status (client_name='TEST_pytest_client'). Not cleaned up since collection has no DELETE endpoint; safe due to TEST_ prefix.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend endpoints verified via /app/backend/tests/test_health_and_status.py (pytest, xdist). Reuse this file. Key gotcha: /health is reachable at http://localhost:8001/health but NOT at the public EXPO_PUBLIC_BACKEND_URL because the ingress only routes /api/* to backend. /api/, /api/status (GET/POST) work through the public URL.",
+  "rca_of_issue": "Not a bug — feature works as coded. Only nuance: the newly added root-level /health is not exposed through the public ingress in this preview environment. If the deployment platform's health check hits the pod/service on its container port (8001), it will succeed. If it hits through the ingress URL, it will receive the Expo HTML page (still 200 but not JSON)."
+}

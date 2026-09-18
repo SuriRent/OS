@@ -1,0 +1,29 @@
+{
+  "summary": "Frontend regression verified after removal of the custom local Expo native module (frontend/modules/kiosk). All 5 requested flows pass end-to-end on Expo web preview at mobile viewport 375x667. Splash overlay (testID=kiosk-loading) shows 'SR' logo + 'SuriRent Kiosk' + 'Bezig met laden…'. 5 quick taps on testID=admin-tap-zone open testID=admin-pin-modal. Wrong PIN 9999 into testID=admin-pin-input + tap on testID=admin-pin-submit renders testID=admin-pin-error with 'Onjuiste pincode' and clears the input. testID=admin-pin-cancel closes the modal. Correct PIN 1234 closes the modal and shows testID=kiosk-unlocked-bar with testID=resume-kiosk-button; tapping Resume returns to kiosk. Native kiosk module is null on web (requireOptionalNativeModule('Kiosk')) so kiosk.startPinning/stopPinning are safe no-ops as designed — no crashes, no red screen, no console errors from kiosk paths. WebView 'does not support this platform' warning was NOT triggered because splash is still visible during the load window and no red screen appeared; per instructions this would be expected on web anyway. Zero backend calls involved in this flow. 12/12 UI assertions passed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_5.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "/app/frontend/src/kiosk/native.ts correctly uses requireOptionalNativeModule<KioskNative>('Kiosk') and wraps every method in try/catch — safe no-op on web/Expo Go/production build without native code. Good.",
+    "/app/frontend/app/index.tsx L85: AppState 'active' handler calls kiosk.startPinning() when isPinned() returns false — with the module removed this always evaluates to false (isPinned() -> false) so startPinning() will be invoked on every foreground event. It's a no-op today but once native module returns, this will trigger pinning on every resume, which is intended behavior. No fix needed now.",
+    "/app/frontend/app/index.tsx L96-L104: hardware back handler always returns true — correct for kiosk (never leave the page).",
+    "Loading overlay uses pointerEvents:'none' (L292) so the admin-tap-zone underneath is tappable during splash — verified working (5 taps opened the modal even while overlay is mounted).",
+    "Splash fade is driven by WebView onLoadProgress>=0.65 and onLoadEnd. On web the react-native-webview is a placeholder so the fade may never trigger; splash remained on screen during the test session but the tap zone still works because of pointerEvents='none'. This is acceptable per the request note (WebView on web is expected placeholder).",
+    "Stale error in /var/log/supervisor/expo.err.log ('withPermissions is not a function' in /app/frontend/plugins/withKioskLauncher.js) is from a prior crashed start. Current Expo process is RUNNING and serving 200. Not a regression from this change, but the plugin has an existing latent bug that would surface on a fresh EAS/prebuild — worth main agent's attention if a native build is next."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% (12/12)"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "App entry is /app/frontend/app/index.tsx. Native kiosk module was intentionally deleted; /app/frontend/src/kiosk/native.ts is the shim (requireOptionalNativeModule('Kiosk'), null on web). Public URL from frontend/.env EXPO_PUBLIC_BACKEND_URL. Use mobile viewport 375x667. On web the WebView is a placeholder — the splash overlay may remain visible but has pointerEvents:'none' so admin-tap-zone (top-left 64x64 under insets.top) is still tappable through it. Admin PIN default is 1234 (DEFAULT_PIN in index.tsx); stored under key 'kiosk_admin_pin'. All required testIDs exist: kiosk-root, kiosk-webview, kiosk-loading, admin-tap-zone, kiosk-unlocked-bar, resume-kiosk-button, admin-pin-modal, admin-pin-input, admin-pin-error, admin-pin-submit, admin-pin-cancel. Stale expo.err.log lines about withPermissions are from an earlier failed start and are not from the current running process (HTTP 200 confirmed on port 3000).",
+  "rca_of_issue": "N/A — no bug found. Removing frontend/modules/kiosk did not cause a regression: the frontend shim in src/kiosk/native.ts already handles a missing native module via requireOptionalNativeModule + optional chaining + try/catch, so every kiosk.* call degrades to a safe no-op. All UI flows (splash, hidden tap-zone, PIN modal, error state, cancel, unlock, resume) work as specified."
+}

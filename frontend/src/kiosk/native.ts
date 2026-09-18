@@ -1,18 +1,24 @@
-// Thin, crash-proof wrapper around the native "Kiosk" module.
-//
-// In Expo Go, on web, or in any build without the compiled native code the
-// underlying module is null, so every method becomes a safe no-op. This lets
-// the same screen run in the preview and behave as a real kiosk on a device
-// build.
-import KioskNative from "../../modules/kiosk";
+import { requireOptionalNativeModule } from "expo-modules-core";
+
+// Optional native "Kiosk" module. It is null in Expo Go, on web, and in the
+// current production build (no custom native code is bundled), so every method
+// below becomes a safe no-op. Screen pinning can still be enabled manually via
+// Android's built-in Screen Pinning; the launcher, wake lock, admin-PIN exit
+// and WebView all work without this module.
+type KioskNative = {
+  startPinning(): Promise<boolean>;
+  stopPinning(): Promise<boolean>;
+  isPinned(): boolean;
+};
+
+const mod = requireOptionalNativeModule<KioskNative>("Kiosk");
 
 export const kiosk = {
-  /** True only in a real device build where the native module is linked. */
-  isAvailable: KioskNative != null,
+  isAvailable: mod != null,
 
   async startPinning(): Promise<boolean> {
     try {
-      return (await KioskNative?.startPinning()) ?? false;
+      return (await mod?.startPinning()) ?? false;
     } catch {
       return false;
     }
@@ -20,7 +26,7 @@ export const kiosk = {
 
   async stopPinning(): Promise<boolean> {
     try {
-      return (await KioskNative?.stopPinning()) ?? false;
+      return (await mod?.stopPinning()) ?? false;
     } catch {
       return false;
     }
@@ -28,7 +34,7 @@ export const kiosk = {
 
   isPinned(): boolean {
     try {
-      return KioskNative?.isPinned() ?? false;
+      return mod?.isPinned() ?? false;
     } catch {
       return false;
     }

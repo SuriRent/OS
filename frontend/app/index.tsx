@@ -72,6 +72,7 @@ export default function KioskScreen() {
     const payload = parseReceiptMessage(data);
     if (!payload) return;
     const result = await printReceipt(payload);
+    console.log("[Kiosk] Printresultaat:", JSON.stringify(result));
     // Let the web app know how printing went.
     webRef.current?.injectJavaScript(
       `window.dispatchEvent(new CustomEvent("PRINT_RESULT",{detail:${JSON.stringify(result)}}));true;`,

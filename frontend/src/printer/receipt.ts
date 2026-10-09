@@ -77,22 +77,105 @@ function initSunmi(): Promise<boolean> {
   return sunmiReady;
 }
 
-export function parseReceiptMessage(raw: string): ReceiptPayload | null {
-  try {
-    const msg = JSON.parse(raw);
-    return msg && msg.type === "PRINT_RECEIPT" ? (msg as ReceiptPayload) : null;
-  } catch {
-    return null;
+// Decode JSON (also double-encoded strings) without throwing.
+function decode(value: unknown): unknown {
+  let v = value;
+  for (let i = 0; i < 3 && typeof v === "string"; i++) {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      break;
+    }
   }
+  return v;
+}
+
+export function parseReceiptMessage(raw: string): ReceiptPayload | null {
+  console.log("[Kiosk] WebView message ontvangen:", raw);
+  const msg = decode(raw) as Record<string, unknown> | null;
+  if (!msg || typeof msg !== "object") return null;
+  const type = String(msg.type ?? msg.action ?? "").toUpperCase();
+  if (type !== "PRINT_RECEIPT") return null;
+
+  // Receipt data may be at the top level or nested (data / payload / receipt).
+  const nested = [msg.data, msg.payload, msg.receipt]
+    .map(decode)
+    .find((n) => n && typeof n === "object") as Record<string, unknown> | undefined;
+  const payload = { ...msg, ...(nested ?? {}), type: "PRINT_RECEIPT" } as ReceiptPayload;
+  console.log("[Kiosk] PRINT_RECEIPT payload:", JSON.stringify(payload));
+  return payload;
 }
 
 const stripDataUri = (s: string) => s.replace(/^data:image\/\w+;base64,/, "");
+
+// Receipt fields sent by the web kiosk, with accepted key aliases.
+const FIELDS: { label: string; keys: string[] }[] = [
+  { label: "Naam", keys: ["name", "naam", "tenant", "tenantName", "tenant_name", "huurder", "customer", "customerName", "customer_name", "klant"] },
+  { label: "Appartement", keys: ["apartment", "appartement", "apartmentName", "apartment_name", "apartmentNumber", "apartment_number", "unit", "unitName", "room", "kamer"] },
+  { label: "Bedrag", keys: ["amount", "bedrag", "total", "totaal", "amountPaid", "amount_paid", "price"] },
+  { label: "Methode", keys: ["method", "methode", "paymentMethod", "payment_method", "betaalmethode"] },
+  { label: "Datum", keys: ["date", "datum", "paymentDate", "payment_date", "paidAt", "paid_at", "createdAt", "created_at"] },
+  { label: "Kwitantienr", keys: ["receiptNumber", "receipt_number", "receiptNo", "receipt_no", "kwitantienummer", "kwitantie_nummer", "kwitantieNummer", "kwitantie", "receiptId", "receipt_id", "number", "nummer"] },
+];
+const KNOWN_KEYS = new Set([
+  "type", "action", "data", "payload", "receipt", "lines", "text", "image", "qr", "barcode", "cut", "feed",
+  "title", "company", "companyName", "header", "footer", "currency", "description", "omschrijving",
+  ...FIELDS.flatMap((f) => f.keys),
+]);
+
+function fieldText(v: unknown): string {
+  if (v == null || v === "") return "";
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return String(o.name ?? o.naam ?? o.number ?? o.label ?? JSON.stringify(v));
+  }
+  return String(v);
+}
+
+function fieldLines(p: ReceiptPayload): ReceiptLine[] {
+  const r = p as unknown as Record<string, unknown>;
+  const pick = (keys: string[]) => keys.map((k) => fieldText(r[k])).find(Boolean) ?? "";
+  const rows: ReceiptLine[] = [];
+  for (const f of FIELDS) {
+    let value = pick(f.keys);
+    if (!value) continue;
+    if (f.label === "Bedrag" && r.currency && !value.includes(String(r.currency))) {
+      value = `${r.currency} ${value}`;
+    }
+    rows.push({ text: `${f.label}: ${value}` });
+  }
+  const desc = fieldText(r.description ?? r.omschrijving);
+  if (desc) rows.push({ text: `Omschrijving: ${desc}` });
+  // Any extra simple fields the web app sends are printed too.
+  for (const [k, v] of Object.entries(r)) {
+    if (KNOWN_KEYS.has(k) || v == null || typeof v === "object") continue;
+    rows.push({ text: `${k}: ${v}` });
+  }
+  if (!rows.length) return [];
+  const title = fieldText(r.title ?? r.company ?? r.companyName ?? r.header) || "SuriRent";
+  const out: ReceiptLine[] = [
+    { text: title, align: "center", bold: true, size: 32 },
+    { text: "KWITANTIE", align: "center", bold: true },
+    { type: "divider" },
+    ...rows,
+    { type: "divider" },
+  ];
+  const footer = fieldText(r.footer);
+  out.push({ text: footer || "Bedankt voor uw betaling", align: "center" });
+  return out;
+}
 
 function normalizeLines(p: ReceiptPayload): ReceiptLine[] {
   const lines: ReceiptLine[] = [];
   if (p.image) lines.push({ type: "image", data: p.image });
   if (p.text) lines.push({ type: "text", text: p.text });
-  if (p.lines) lines.push(...p.lines);
+  if (Array.isArray(p.lines)) {
+    for (const l of p.lines as unknown[]) {
+      lines.push(typeof l === "string" ? { text: l } : (l as ReceiptLine));
+    }
+  } else {
+    lines.push(...fieldLines(p));
+  }
   if (p.barcode) lines.push({ type: "barcode", data: p.barcode });
   if (p.qr) lines.push({ type: "qr", data: p.qr });
   return lines;

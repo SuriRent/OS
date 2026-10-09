@@ -51,3 +51,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Resultaat terug naar web: `window` event `PRINT_RESULT` (detail: {ok, method, error})
 - Manifest `<queries>` voor Sunmi printerservice + Proguard keep-rules voor com.sunmi.**
 - window.print() wordt NIET opgevangen (keuze gebruiker)
+- Fix: PRINT_RECEIPT parsing logt ruwe data ([Kiosk] in console), accepteert dubbel-geëncodeerde JSON en geneste data/payload/receipt; velden naam, appartement, bedrag(+currency), methode, datum, kwitantienummer (met NL/EN aliassen) worden als kwitantie geprint; extra velden ook.

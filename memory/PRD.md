@@ -44,3 +44,10 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - P1: Configurable kiosk URL + PIN from a hidden admin settings screen.
 - P2: Optional device-owner (DPC) mode for hard lock task without the pin-exit gesture.
 - P2: Auto-reload/heartbeat when the page crashes or loses connection.
+
+## Sunmi V3 bonprinting (juni 2026)
+- Library: `sunmi-printer-expo` (Expo module, Sunmi printerx SDK) – geladen via requireOptionalNativeModule in `src/printer/receipt.ts`
+- WebView `onMessage`: JSON `{type:"PRINT_RECEIPT", lines|text|image|qr|barcode, cut, feed}` → stil printen op Sunmi; fallback: Android printdialoog (expo-print)
+- Resultaat terug naar web: `window` event `PRINT_RESULT` (detail: {ok, method, error})
+- Manifest `<queries>` voor Sunmi printerservice + Proguard keep-rules voor com.sunmi.**
+- window.print() wordt NIET opgevangen (keuze gebruiker)

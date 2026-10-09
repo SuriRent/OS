@@ -62,6 +62,21 @@ const withKioskLauncher = (config) => {
 
     addHomeLauncherIntent(mainActivity);
 
+    // Android 11+ package visibility: allow binding to the Sunmi printer service.
+    manifest.manifest.queries = manifest.manifest.queries || [];
+    const sunmiPackages = ["woyou.aidlservice.jiuiv5", "com.sunmi.peripheral.printer"];
+    const hasSunmiQuery = manifest.manifest.queries.some((q) =>
+      (q.package || []).some((p) => sunmiPackages.includes(p.$["android:name"])),
+    );
+    if (!hasSunmiQuery) {
+      manifest.manifest.queries.push({
+        package: sunmiPackages.map((name) => ({ $: { "android:name": name } })),
+        intent: [
+          { action: [{ $: { "android:name": "woyou.aidlservice.jiuiv5.IWoyouService" } }] },
+        ],
+      });
+    }
+
     // Keep a single kiosk task; Home button re-focuses the running instance.
     mainActivity.$["android:launchMode"] = "singleTask";
     mainActivity.$["android:stateNotNeeded"] = "true";

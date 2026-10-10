@@ -2,7 +2,7 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>Kwitantie {{ receipt_number }}</title>
+<title>Kwitantie {{ receipt_number }} - {{ company_name }}</title>
 <!--
   SuriRent 58mm thermische bon (zwart-wit) voor print.html?format=thermal
   Werkt met de browserprinter én de Sunmi V3 (APK rendert dit naar 384 dots).
@@ -21,6 +21,7 @@
   .brand { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 2px; }
   .brand svg { width: 30px; height: 30px; flex: none; }
   .brand .name { font-family: Arial, Helvetica, sans-serif; font-size: 25px; font-weight: 900; letter-spacing: -0.5px; line-height: 1; }
+  .brand .logo { max-width: 100%; max-height: 16mm; object-fit: contain; filter: grayscale(1) contrast(1.4); }
   .tagline { font-family: Arial, Helvetica, sans-serif; font-size: 7.5px; font-weight: 700; letter-spacing: 0.6px; text-align: center; }
   hr { border: 0; margin: 5px 0; }
   hr.solid { border-top: 1.5px solid #000; }
@@ -59,14 +60,18 @@
   <div class="zigzag"></div>
 
   <div class="brand">
+    {% if company_logo_url %}
+    <img class="logo" src="{{ company_logo_url }}" alt="{{ company_name }}">
+    {% else %}
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 2 1 11h3v11h16V11h3z" fill="#000"/>
       <rect x="8.5" y="12" width="3" height="3" fill="#fff"/><rect x="12.5" y="12" width="3" height="3" fill="#fff"/>
       <rect x="8.5" y="16" width="3" height="3" fill="#fff"/><rect x="12.5" y="16" width="3" height="3" fill="#fff"/>
     </svg>
-    <div class="name">SuriRent</div>
+    <div class="name"{% if company_name|length > 12 %} style="font-size:{{ 17 if company_name|length > 20 else 20 }}px"{% endif %}>{{ company_name }}</div>
+    {% endif %}
   </div>
-  <div class="tagline">HUURBETALING / HUURVEREENKOMST</div>
+  <div class="tagline">{{ company_tagline or "HUURBETALING / HUURVEREENKOMST" }}</div>
   <hr class="solid">
 
   <div class="row2">
@@ -117,8 +122,8 @@
 
   <hr class="solid" style="margin-top:7px">
   <div class="foot center">
-    <div class="name">SuriRent</div>
-    <div class="sub">Vastgoedbeheer &bull; Huurbeheer &bull; Betrouwbaar</div>
+    <div class="name">{{ company_name }}</div>
+    {% if company_slogan %}<div class="sub">{{ company_slogan }}</div>{% endif %}
   </div>
 
   <div class="zigzag down"></div>

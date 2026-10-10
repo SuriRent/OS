@@ -12,8 +12,38 @@
  */
 const {
   withAndroidManifest,
+  withDangerousMod,
   AndroidConfig,
-} = require("@expo/config-plugins");
+} = require("expo/config-plugins");
+const fs = require("fs");
+const path = require("path");
+
+// sunmi-printer-expo shrinks images to 200px; Sunmi V3 paper is 384 dots wide.
+// Patched at prebuild time so receipts print at full width.
+function patchSunmiImageWidth(config) {
+  return withDangerousMod(config, [
+    "android",
+    (cfg) => {
+      try {
+        const pkgDir = path.dirname(
+          require.resolve("sunmi-printer-expo/package.json", {
+            paths: [cfg.modRequest.projectRoot],
+          }),
+        );
+        const file = path.join(
+          pkgDir,
+          "android/src/main/java/expo/modules/sunmiprinter/SunmiPrinterModule.kt",
+        );
+        const src = fs.readFileSync(file, "utf8");
+        const patched = src.replace(/val maxWidth = 200/g, "val maxWidth = 384");
+        if (patched !== src) fs.writeFileSync(file, patched);
+      } catch (e) {
+        console.warn("[withKioskLauncher] Sunmi patch skipped:", e.message);
+      }
+      return cfg;
+    },
+  ]);
+}
 
 const { withPermissions } = AndroidConfig.Permissions;
 
@@ -84,6 +114,8 @@ const withKioskLauncher = (config) => {
 
     return cfg;
   });
+
+  config = patchSunmiImageWidth(config);
 
   return config;
 };

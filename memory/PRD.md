@@ -52,3 +52,5 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Manifest `<queries>` voor Sunmi printerservice + Proguard keep-rules voor com.sunmi.**
 - window.print() wordt NIET opgevangen (keuze gebruiker)
 - Fix: PRINT_RECEIPT parsing logt ruwe data ([Kiosk] in console), accepteert dubbel-geëncodeerde JSON en geneste data/payload/receipt; velden naam, appartement, bedrag(+currency), methode, datum, kwitantienummer (met NL/EN aliassen) worden als kwitantie geprint; extra velden ook.
+- Identieke bon: als PRINT_RECEIPT `paymentId` bevat, haalt de APK `https://app.surirent.sr/api/payments/{id}/image?format=thermal` op en print die afbeelding (zelfde serverbon als browser). Fallback: tekstopmaak uit velden.
+- patch-package (postinstall) patcht sunmi-printer-expo: max afbeeldingsbreedte 200 → 384 dots (patches/sunmi-printer-expo+1.0.0.patch)

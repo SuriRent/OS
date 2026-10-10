@@ -119,6 +119,7 @@ const FIELDS: { label: string; keys: string[] }[] = [
 ];
 const KNOWN_KEYS = new Set([
   "type", "action", "data", "payload", "receipt", "lines", "text", "image", "qr", "barcode", "cut", "feed",
+  "paymentId", "payment_id", "paymentID", "id",
   "title", "company", "companyName", "header", "footer", "currency", "description", "omschrijving",
   ...FIELDS.flatMap((f) => f.keys),
 ]);
@@ -251,7 +252,46 @@ function toHtml(p: ReceiptPayload): string {
 
 export type PrintResult = { ok: boolean; method: "sunmi" | "dialog"; error?: string };
 
+// Same server the kiosk web app runs on (origin of the kiosk URL).
+const API_ORIGIN = (
+  process.env.EXPO_PUBLIC_KIOSK_URL ?? "https://app.surirent.sr/login"
+).match(/^https?:\/\/[^/]+/)?.[0];
+
+function paymentIdOf(p: ReceiptPayload): string {
+  const r = p as unknown as Record<string, unknown>;
+  return fieldText(r.paymentId ?? r.payment_id ?? r.paymentID);
+}
+
+// Fetch the exact receipt the browser prints, rendered by the server as image.
+async function fetchServerReceipt(paymentId: string): Promise<string | null> {
+  const url = `${API_ORIGIN}/api/payments/${encodeURIComponent(paymentId)}/image?format=thermal`;
+  console.log("[Kiosk] Serverbon ophalen:", url);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      console.warn("[Kiosk] Serverbon niet gevonden:", res.status);
+      return null;
+    }
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  } catch (e) {
+    console.warn("[Kiosk] Serverbon ophalen mislukt:", e);
+    return null;
+  }
+}
+
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
+  // Prefer the server-rendered receipt so APK and browser bons are identical.
+  const paymentId = paymentIdOf(p);
+  if (paymentId) {
+    const image = await fetchServerReceipt(paymentId);
+    if (image) p = { type: "PRINT_RECEIPT", image, cut: p.cut, feed: p.feed };
+  }
   if (sunmi && (await initSunmi())) {
     try {
       await printOnSunmi(p, sunmi);

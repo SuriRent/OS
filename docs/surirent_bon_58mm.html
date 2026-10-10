@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Kwitantie {{ receipt_number }}</title>
+<!--
+  SuriRent 58mm thermische bon (zwart-wit) voor print.html?format=thermal
+  Werkt met de browserprinter én de Sunmi V3 (APK rendert dit naar 384 dots).
+  Placeholders in Jinja2-stijl (dubbele accolades en if-blokken) - pas aan aan je eigen template-engine.
+-->
+<style>
+  @page { size: 58mm auto; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+  body { width: 58mm; padding: 2.5mm 2mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 9.5px; line-height: 1.35; }
+  .center { text-align: center; }
+  .right { text-align: right; }
+  .b { font-weight: 700; }
+  .zigzag { height: 6px; background: linear-gradient(135deg, #000 25%, transparent 25%) 0 0 / 8px 6px, linear-gradient(225deg, #000 25%, transparent 25%) 0 0 / 8px 6px; margin: 0 0 6px; }
+  .zigzag.down { transform: rotate(180deg); margin: 6px 0 0; }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 2px; }
+  .brand svg { width: 30px; height: 30px; flex: none; }
+  .brand .name { font-family: Arial, Helvetica, sans-serif; font-size: 25px; font-weight: 900; letter-spacing: -0.5px; line-height: 1; }
+  .tagline { font-family: Arial, Helvetica, sans-serif; font-size: 7.5px; font-weight: 700; letter-spacing: 0.6px; text-align: center; }
+  hr { border: 0; margin: 5px 0; }
+  hr.solid { border-top: 1.5px solid #000; }
+  hr.dash { border-top: 1px dashed #000; }
+  .row2 { display: flex; justify-content: space-between; gap: 6px; }
+  .row2 > div:last-child { text-align: right; }
+  .lbl { font-size: 8.5px; }
+  .val { font-size: 11px; font-weight: 700; }
+  .bar { background: #000; color: #fff; font-family: Arial, Helvetica, sans-serif; font-weight: 700; font-size: 10px; padding: 2px 5px; border-radius: 3px; display: inline-block; margin: 3px 0 3px; }
+  .bar.full { display: block; }
+  table.kv { width: 100%; border-collapse: collapse; }
+  table.kv td { vertical-align: top; padding: 0.5px 0; }
+  table.kv td.k { width: 15mm; white-space: nowrap; }
+  table.kv td.c { width: 2.5mm; }
+  table.amt { width: 100%; border-collapse: collapse; border: 1.5px solid #000; margin-top: 3px; }
+  table.amt th { background: #000; color: #fff; font-family: Arial, Helvetica, sans-serif; font-size: 9.5px; text-align: left; padding: 3px 4px; }
+  table.amt th.r, table.amt td.r { text-align: right; }
+  table.amt td { border-top: 1px solid #000; padding: 4px; vertical-align: top; }
+  table.amt tr.total td { font-weight: 700; font-size: 10.5px; border-top: 1.5px solid #000; }
+  table.amt td.r { white-space: nowrap; }
+  .ok { font-size: 8.5px; font-weight: 400; display: block; }
+  .checks { display: flex; flex-wrap: wrap; gap: 3px 8px; margin: 2px 0 4px; }
+  .cb { display: inline-flex; align-items: center; gap: 3px; }
+  .box { width: 9px; height: 9px; border: 1.2px solid #000; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; line-height: 1; font-weight: 700; }
+  .sign { display: flex; align-items: flex-end; justify-content: space-between; gap: 4px; margin-top: 6px; }
+  .sign .line { flex: 1; }
+  .sign .line .space { height: 22px; border-bottom: 1px solid #000; }
+  .stamp { flex: none; border: 2px solid #000; border-radius: 6px; padding: 2px 5px; transform: rotate(-10deg); text-align: center; font-family: Arial, Helvetica, sans-serif; margin: 0 2px 6px 0; }
+  .stamp .t { font-size: 15px; font-weight: 900; letter-spacing: 1px; line-height: 1.05; }
+  .stamp .d { font-size: 7.5px; font-weight: 700; }
+  .foot .name { font-family: Arial, Helvetica, sans-serif; font-size: 15px; font-weight: 900; }
+  .foot .sub { font-size: 7.5px; }
+</style>
+</head>
+<body>
+  <div class="zigzag"></div>
+
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2 1 11h3v11h16V11h3z" fill="#000"/>
+      <rect x="8.5" y="12" width="3" height="3" fill="#fff"/><rect x="12.5" y="12" width="3" height="3" fill="#fff"/>
+      <rect x="8.5" y="16" width="3" height="3" fill="#fff"/><rect x="12.5" y="16" width="3" height="3" fill="#fff"/>
+    </svg>
+    <div class="name">SuriRent</div>
+  </div>
+  <div class="tagline">HUURBETALING / HUURVEREENKOMST</div>
+  <hr class="solid">
+
+  <div class="row2">
+    <div><div class="lbl">Kwitantienr.</div><div class="val">{{ receipt_number }}</div></div>
+    <div><div class="lbl">Datum</div><div class="val">{{ date }}</div></div>
+  </div>
+  {% if invoice_number %}<div class="lbl">Factuur: <b>{{ invoice_number }}</b></div>{% endif %}
+  <hr class="dash">
+
+  <div class="bar full">Verhuurder</div>
+  <table class="kv">
+    <tr><td class="k">Naam</td><td class="c">:</td><td>{{ landlord_name }}</td></tr>
+    <tr><td class="k">Adres</td><td class="c">:</td><td>{{ landlord_address }}</td></tr>
+    <tr><td class="k">Telefoon</td><td class="c">:</td><td>{{ landlord_phone }}</td></tr>
+  </table>
+
+  <div class="bar full" style="margin-top:5px">Huurder</div>
+  <table class="kv">
+    <tr><td class="k">Naam</td><td class="c">:</td><td class="b">{{ tenant_name }}</td></tr>
+    <tr><td class="k">Adres</td><td class="c">:</td><td>{{ tenant_address }}</td></tr>
+    {% if tenant_phone %}<tr><td class="k">Telefoon</td><td class="c">:</td><td>{{ tenant_phone }}</td></tr>{% endif %}
+  </table>
+  <hr class="dash">
+
+  <table class="amt">
+    <tr><th>Omschrijving</th><th class="r">Bedrag</th></tr>
+    <tr><td>{{ description }}</td><td class="r">{{ amount }}</td></tr>
+    <tr class="total"><td>Totaal ontvangen</td><td class="r">{{ amount }}</td></tr>
+    <tr class="total"><td>Nog openstaand</td><td class="r">{{ outstanding }}{% if paid_in_full %}<span class="ok">&#10003; volledig voldaan</span>{% endif %}</td></tr>
+  </table>
+
+  <div class="bar">Betaalwijze</div>
+  <div class="checks">
+    <span class="cb"><span class="box">{% if method == 'cash' %}&#10003;{% endif %}</span>Contant</span>
+    <span class="cb"><span class="box">{% if method == 'bank_transfer' %}&#10003;{% endif %}</span>Bankoverschrijving</span>
+    <span class="cb"><span class="box">{% if method not in ['cash', 'bank_transfer'] %}&#10003;{% endif %}</span>Anders{% if method not in ['cash', 'bank_transfer'] %}: {{ method_label }}{% endif %}</span>
+  </div>
+
+  {% if note %}
+  <div class="bar">Opmerking</div>
+  <div>{{ note }}</div>
+  {% endif %}
+
+  <div class="sign">
+    <div class="line"><div class="lbl">Handtekening verhuurder</div><div class="space"></div></div>
+    <div class="stamp"><div class="t">BETAALD</div><div class="d">{{ date }}</div></div>
+  </div>
+
+  <hr class="solid" style="margin-top:7px">
+  <div class="foot center">
+    <div class="name">SuriRent</div>
+    <div class="sub">Vastgoedbeheer &bull; Huurbeheer &bull; Betrouwbaar</div>
+  </div>
+
+  <div class="zigzag down"></div>
+</body>
+</html>

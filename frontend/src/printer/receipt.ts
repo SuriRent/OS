@@ -285,6 +285,61 @@ async function fetchServerReceipt(paymentId: string): Promise<string | null> {
   }
 }
 
+/**
+ * The web kiosk prints its real receipt via
+ * GET /api/payments/{id}/print.html (then iframe.print(), which does nothing
+ * in an Android WebView). This script, injected into the WebView, catches
+ * that request and forwards the payment id, so the APK prints the exact same
+ * server receipt.
+ */
+export const PRINT_HOOK_JS = `(function(){
+  if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
+  var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;
+  function check(url){
+    try {
+      var m = re.exec(String(url));
+      if (m && window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({type:"PRINT_RECEIPT", data:{paymentId: decodeURIComponent(m[1])}, source:"print-html"}));
+      }
+    } catch (e) {}
+  }
+  var open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url){ check(url); return open.apply(this, arguments); };
+  if (window.fetch) {
+    var f = window.fetch;
+    window.fetch = function(input){ check(input && input.url ? input.url : input); return f.apply(this, arguments); };
+  }
+})(); true;`;
+
+const DEDUPE_MS = 15000; // same payment printed once (auto + manual triggers)
+const WAIT_FOR_ID_MS = 6000; // web auto-print fires ~3s after PRINT_RECEIPT
+let lastServerPrint = { id: "", at: 0 };
+
+/**
+ * Entry point for every PRINT_RECEIPT message.
+ * - With a paymentId → print the server receipt (deduped).
+ * - Without → wait briefly for the web app's own print request; only if none
+ *   arrives, print the field-based fallback receipt.
+ */
+export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | null> {
+  const id = paymentIdOf(p);
+  const now = Date.now();
+  if (id) {
+    if (lastServerPrint.id === id && now - lastServerPrint.at < DEDUPE_MS) {
+      console.log("[Kiosk] Bon al geprint, overslaan:", id);
+      return null;
+    }
+    lastServerPrint = { id, at: now };
+    return printReceipt(p);
+  }
+  await new Promise((r) => setTimeout(r, WAIT_FOR_ID_MS));
+  if (lastServerPrint.at >= now - 1000) {
+    console.log("[Kiosk] Serverbon al geprint, tekstbon overslaan");
+    return null;
+  }
+  return printReceipt(p);
+}
+
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
   // Prefer the server-rendered receipt so APK and browser bons are identical.
   const paymentId = paymentIdOf(p);

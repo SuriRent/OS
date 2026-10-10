@@ -18,7 +18,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
 import { kiosk } from "@/src/kiosk/native";
-import { parseReceiptMessage, printReceipt } from "@/src/printer/receipt";
+import {
+  PRINT_HOOK_JS,
+  handleReceipt,
+  parseReceiptMessage,
+} from "@/src/printer/receipt";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -71,7 +75,8 @@ export default function KioskScreen() {
   const onWebMessage = useCallback(async (data: string) => {
     const payload = parseReceiptMessage(data);
     if (!payload) return;
-    const result = await printReceipt(payload);
+    const result = await handleReceipt(payload);
+    if (!result) return;
     console.log("[Kiosk] Printresultaat:", JSON.stringify(result));
     // Let the web app know how printing went.
     webRef.current?.injectJavaScript(
@@ -184,6 +189,8 @@ export default function KioskScreen() {
         onLoadProgress={({ nativeEvent }) => {
           if (nativeEvent.progress >= 0.65) hideOverlay();
         }}
+        injectedJavaScriptBeforeContentLoaded={PRINT_HOOK_JS}
+        injectedJavaScript={PRINT_HOOK_JS}
         onLoadEnd={hideOverlay}
         onMessage={({ nativeEvent }) => onWebMessage(nativeEvent.data)}
         pullToRefreshEnabled={false}

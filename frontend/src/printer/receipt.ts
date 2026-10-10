@@ -3,28 +3,33 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
 /**
- * Receipt printing for the SuriRent kiosk.
+ * Receipt printing for the SuriRent kiosk via the KTP Print SDK
+ * (local native module modules/ktp-printer, KTPsdk.aar).
  *
- * The web kiosk posts a PRINT_RECEIPT message via
- * window.ReactNativeWebView.postMessage(JSON.stringify({...})).
- * On a Sunmi V3 the receipt goes straight to the built-in thermal printer
- * (no dialog). On any other device we fall back to the Android print dialog.
+ * Sources of a receipt:
+ *  1. PRINT_HOOK_JS (injected in the WebView) catches the web kiosk's own
+ *     GET /api/payments/{id}/print.html, renders that 58mm HTML off-screen and
+ *     extracts its text lines (with size/bold/alignment) → identical content.
+ *  2. A PRINT_RECEIPT message from the web app: { lines | text | fields... }.
  *
- * Supported payloads (all may be combined):
- *  { type: "PRINT_RECEIPT", lines: [{ text, align, bold, size }, { type: "qr", data }, ...], qr, barcode, cut }
- *  { type: "PRINT_RECEIPT", text: "full receipt as plain text" }
- *  { type: "PRINT_RECEIPT", image: "data:image/png;base64,..." }
+ * Print flow (native): bindServer → getPrinterState → setPrinterGray(300) →
+ * setPrintMode(0) → prnFontSet → printText(list, AidlPrinterListener) → printClose.
+ * Without the KTP module (Expo Go / web / other device) → Android print dialog.
  */
 
 type Align = "left" | "center" | "right";
+type Font = "small" | "normal" | "large" | "xlarge";
 
 export type ReceiptLine = {
-  type?: "text" | "qr" | "barcode" | "image" | "divider" | "feed";
+  type?: "text" | "divider" | "feed";
   text?: string;
-  data?: string;
   align?: Align;
   bold?: boolean;
+  font?: Font;
+  /** Legacy pixel-ish size from the web app (24 = normal). */
   size?: number;
+  /** CSS font-size in px, set by PRINT_HOOK_JS. */
+  px?: number;
   lines?: number;
 };
 
@@ -32,50 +37,31 @@ export type ReceiptPayload = {
   type: "PRINT_RECEIPT";
   lines?: ReceiptLine[];
   text?: string;
-  image?: string;
-  qr?: string;
-  barcode?: string;
-  cut?: boolean;
   feed?: number;
 };
 
-type SunmiNative = {
-  initPrinter(): Promise<boolean>;
-  printText(text: string): Promise<void>;
-  printTextWithSize(text: string, size: number): Promise<void>;
-  lineWrap(lines: number): Promise<void>;
-  cutPaper(): Promise<void>;
-  printBarcode(data: string): Promise<void>;
-  printQRCode(data: string): Promise<void>;
-  printImageBase64(base64: string): Promise<void>;
+type KtpLine = { text: string; size: number; bold: boolean; align: Align };
+
+type KtpNative = {
+  FONT_SMALL: number;
+  FONT_NORMAL: number;
+  FONT_LARGE: number;
+  FONT_XLARGE: number;
+  bindServer(): Promise<boolean>;
+  getPrinterState(): Promise<number>;
+  printReceipt(lines: KtpLine[], gray: number, baseFont: number): Promise<boolean>;
 };
 
 // null in Expo Go, on web and on builds without the module.
-const sunmi =
+const ktp =
   Platform.OS === "android"
-    ? requireOptionalNativeModule<SunmiNative>("SunmiPrinter")
+    ? requireOptionalNativeModule<KtpNative>("KtpPrinter")
     : null;
 
-const DEFAULT_SIZE = 24;
-const PAPER_DOTS = 384; // Sunmi V3: 58mm paper = 384 dots
-const INIT_TIMEOUT_MS = 4000;
-
-let sunmiReady: Promise<boolean> | null = null;
-
-function initSunmi(): Promise<boolean> {
-  if (!sunmi) return Promise.resolve(false);
-  if (!sunmiReady) {
-    sunmiReady = Promise.race([
-      sunmi.initPrinter().then(Boolean),
-      new Promise<boolean>((r) => setTimeout(() => r(false), INIT_TIMEOUT_MS)),
-    ]).catch(() => false);
-    // Allow a retry later if this attempt failed.
-    sunmiReady.then((ok) => {
-      if (!ok) sunmiReady = null;
-    });
-  }
-  return sunmiReady;
-}
+const PRINTER_GRAY = 300;
+// Characters per line on 58mm paper per font (used for 2-column rows).
+const COLS: Record<Font, number> = { small: 42, normal: 32, large: 24, xlarge: 16 };
+const AMOUNT_RE = /(SRD|USD|EUR|US\$|€|\$)\s?-?[\d.,]+\d/i;
 
 // Decode JSON (also double-encoded strings) without throwing.
 function decode(value: unknown): unknown {
@@ -91,9 +77,13 @@ function decode(value: unknown): unknown {
 }
 
 export function parseReceiptMessage(raw: string): ReceiptPayload | null {
-  console.log("[Kiosk] WebView message ontvangen:", raw);
   const msg = decode(raw) as Record<string, unknown> | null;
   if (!msg || typeof msg !== "object") return null;
+  if (msg.type === "KIOSK_LOG") {
+    console.log("[Kiosk] web:", msg.message);
+    return null;
+  }
+  console.log("[Kiosk] WebView message ontvangen:", raw.length > 2000 ? raw.slice(0, 2000) + "…" : raw);
   const type = String(msg.type ?? msg.action ?? "").toUpperCase();
   if (type !== "PRINT_RECEIPT") return null;
 
@@ -102,11 +92,9 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
     .map(decode)
     .find((n) => n && typeof n === "object") as Record<string, unknown> | undefined;
   const payload = { ...msg, ...(nested ?? {}), type: "PRINT_RECEIPT" } as ReceiptPayload;
-  console.log("[Kiosk] PRINT_RECEIPT payload:", JSON.stringify(payload));
+  console.log("[Kiosk] PRINT_RECEIPT payload:", JSON.stringify(payload).slice(0, 2000));
   return payload;
 }
-
-const stripDataUri = (s: string) => s.replace(/^data:image\/\w+;base64,/, "");
 
 // Receipt fields sent by the web kiosk, with accepted key aliases.
 const FIELDS: { label: string; keys: string[] }[] = [
@@ -118,9 +106,9 @@ const FIELDS: { label: string; keys: string[] }[] = [
   { label: "Kwitantienr", keys: ["receiptNumber", "receipt_number", "receiptNo", "receipt_no", "kwitantienummer", "kwitantie_nummer", "kwitantieNummer", "kwitantie", "receiptId", "receipt_id", "number", "nummer"] },
 ];
 const KNOWN_KEYS = new Set([
-  "type", "action", "data", "payload", "receipt", "lines", "text", "image", "qr", "barcode", "cut", "feed",
+  "type", "action", "data", "payload", "receipt", "lines", "text", "image", "qr", "barcode", "cut", "feed", "source",
   "paymentId", "payment_id", "paymentID", "id",
-  "title", "company", "companyName", "header", "footer", "currency", "description", "omschrijving",
+  "title", "company", "companyName", "company_name", "header", "footer", "currency", "description", "omschrijving",
   ...FIELDS.flatMap((f) => f.keys),
 ]);
 
@@ -133,6 +121,11 @@ function fieldText(v: unknown): string {
   return String(v);
 }
 
+function paymentIdOf(p: ReceiptPayload): string {
+  const r = p as unknown as Record<string, unknown>;
+  return fieldText(r.paymentId ?? r.payment_id ?? r.paymentID);
+}
+
 function fieldLines(p: ReceiptPayload): ReceiptLine[] {
   const r = p as unknown as Record<string, unknown>;
   const pick = (keys: string[]) => keys.map((k) => fieldText(r[k])).find(Boolean) ?? "";
@@ -143,7 +136,7 @@ function fieldLines(p: ReceiptPayload): ReceiptLine[] {
     if (f.label === "Bedrag" && r.currency && !value.includes(String(r.currency))) {
       value = `${r.currency} ${value}`;
     }
-    rows.push({ text: `${f.label}: ${value}` });
+    rows.push({ text: `${f.label}: ${value}`, ...(f.label === "Bedrag" ? { font: "large" as Font, bold: true } : {}) });
   }
   const desc = fieldText(r.description ?? r.omschrijving);
   if (desc) rows.push({ text: `Omschrijving: ${desc}` });
@@ -153,145 +146,145 @@ function fieldLines(p: ReceiptPayload): ReceiptLine[] {
     rows.push({ text: `${k}: ${v}` });
   }
   if (!rows.length) return [];
-  const title = fieldText(r.title ?? r.company ?? r.companyName ?? r.header) || "SuriRent";
-  const out: ReceiptLine[] = [
-    { text: title, align: "center", bold: true, size: 32 },
-    { text: "KWITANTIE", align: "center", bold: true },
-    { type: "divider" },
-    ...rows,
-    { type: "divider" },
-  ];
-  const footer = fieldText(r.footer);
-  out.push({ text: footer || "Bedankt voor uw betaling", align: "center" });
+  const title = fieldText(r.company_name ?? r.companyName ?? r.company ?? r.title ?? r.header);
+  const out: ReceiptLine[] = [];
+  if (title) out.push({ text: title, align: "center", bold: true, font: "xlarge" });
+  out.push({ text: "KWITANTIE", align: "center", bold: true }, { type: "divider" }, ...rows, { type: "divider" });
+  out.push({ text: fieldText(r.footer) || "Bedankt voor uw betaling", align: "center" });
   return out;
 }
 
 function normalizeLines(p: ReceiptPayload): ReceiptLine[] {
-  const lines: ReceiptLine[] = [];
-  if (p.image) lines.push({ type: "image", data: p.image });
-  if (p.text) lines.push({ type: "text", text: p.text });
   if (Array.isArray(p.lines)) {
-    for (const l of p.lines as unknown[]) {
-      lines.push(typeof l === "string" ? { text: l } : (l as ReceiptLine));
-    }
-  } else {
-    lines.push(...fieldLines(p));
+    return (p.lines as unknown[]).map((l) => (typeof l === "string" ? { text: l } : (l as ReceiptLine)));
   }
-  if (p.barcode) lines.push({ type: "barcode", data: p.barcode });
-  if (p.qr) lines.push({ type: "qr", data: p.qr });
+  const lines = fieldLines(p);
+  if (p.text) lines.unshift({ text: p.text });
   return lines;
 }
 
-// Library has no alignment API, so align by padding with spaces.
-function alignText(text: string, align: Align | undefined, size: number) {
-  if (!align || align === "left") return text;
-  const cols = Math.floor(PAPER_DOTS / (size / 2));
-  return text
-    .split("\n")
-    .map((row) => {
-      const free = cols - row.length;
-      if (free <= 0) return row;
-      const pad = align === "center" ? Math.floor(free / 2) : free;
-      return " ".repeat(pad) + row;
-    })
-    .join("\n");
+/** Font level of a line: explicit font > CSS px (relative to body text) > legacy size. */
+function fontOf(l: ReceiptLine, basePx: number): Font {
+  if (l.font) return l.font;
+  if (l.px) {
+    const r = l.px / basePx;
+    return r >= 1.6 ? "xlarge" : r >= 1.2 ? "large" : "normal";
+  }
+  if (l.size) return l.size >= 36 ? "xlarge" : l.size >= 28 ? "large" : "normal";
+  return "normal";
 }
 
-async function printOnSunmi(p: ReceiptPayload, mod: SunmiNative) {
-  for (const line of normalizeLines(p)) {
-    const kind = line.type ?? "text";
-    if (kind === "text") {
-      const size = line.size ?? DEFAULT_SIZE;
-      const text = alignText(line.text ?? "", line.align, size);
-      await mod.printTextWithSize(text.endsWith("\n") ? text : text + "\n", size);
-    } else if (kind === "qr" && line.data) {
-      await mod.printQRCode(line.data);
-    } else if (kind === "barcode" && line.data) {
-      await mod.printBarcode(line.data);
-    } else if (kind === "image" && line.data) {
-      await mod.printImageBase64(stripDataUri(line.data));
-    } else if (kind === "divider") {
-      await mod.printTextWithSize("-".repeat(32) + "\n", DEFAULT_SIZE);
-    } else if (kind === "feed") {
-      await mod.lineWrap(line.lines ?? 1);
+/** Build the final text lines: company name + amounts larger, rest normal. */
+function toPrintLines(lines: ReceiptLine[]): { text: string; font: Font; bold: boolean; align: Align }[] {
+  const pxs = lines.map((l) => l.px).filter((v): v is number => !!v).sort((a, b) => a - b);
+  const basePx = pxs.length ? pxs[Math.floor(pxs.length / 2)] : 10;
+  const out: { text: string; font: Font; bold: boolean; align: Align }[] = [];
+  let first = true;
+  for (const l of lines) {
+    const kind = l.type ?? "text";
+    if (kind === "divider") {
+      out.push({ text: "-".repeat(COLS.normal), font: "normal", bold: false, align: "left" });
+      continue;
+    }
+    if (kind === "feed") {
+      for (let i = 0; i < (l.lines ?? 1); i++) out.push({ text: " ", font: "normal", bold: false, align: "left" });
+      continue;
+    }
+    for (const raw of (l.text ?? "").split("\n")) {
+      const row = raw.replace(/[✓✔]/g, "[x]").replace(/[•·]/g, "-").replace(/\s+$/, "");
+      if (!row.trim()) continue;
+      let font = fontOf(l, basePx);
+      let bold = !!l.bold;
+      let align: Align = l.align ?? "left";
+      if (first) {
+        // Company name on top: largest, bold, centered.
+        font = "xlarge";
+        bold = true;
+        align = "center";
+        first = false;
+      } else if (AMOUNT_RE.test(row) && font === "normal") {
+        font = "large";
+        bold = true;
+      }
+      // Two columns (table cells / label + value) → pad to paper width.
+      const parts = row.split("\t").map((s) => s.trim()).filter(Boolean);
+      let text = parts.join(" ");
+      if (parts.length === 2) {
+        const gap = COLS[font] - parts[0].length - parts[1].length;
+        if (gap < 1 && AMOUNT_RE.test(parts[1])) {
+          // Too wide for the large font: label normal, amount large on its own line.
+          out.push({ text: parts[0], font: "normal", bold, align: "left" });
+          out.push({ text: parts[1], font, bold: true, align: "right" });
+          continue;
+        }
+        text = gap >= 1 ? parts[0] + " ".repeat(gap) + parts[1] : `${parts[0]} ${parts[1]}`;
+        align = "left";
+      }
+      out.push({ text, font, bold, align });
     }
   }
-  await mod.lineWrap(p.feed ?? 3);
-  if (p.cut !== false) await mod.cutPaper();
-}
-
-const esc = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-function toHtml(p: ReceiptPayload): string {
-  const body = normalizeLines(p)
-    .map((l) => {
-      const kind = l.type ?? "text";
-      const align = l.align ?? (kind === "text" ? "left" : "center");
-      const style = `text-align:${align};`;
-      if (kind === "text") {
-        const size = Math.round(((l.size ?? DEFAULT_SIZE) / DEFAULT_SIZE) * 12);
-        return `<div style="${style}font-size:${size}px;font-weight:${l.bold ? 700 : 400};white-space:pre-wrap">${esc(l.text ?? "")}</div>`;
-      }
-      if (kind === "image" && l.data) {
-        const src = l.data.startsWith("data:") ? l.data : `data:image/png;base64,${l.data}`;
-        return `<div style="${style}"><img src="${src}" style="max-width:100%"/></div>`;
-      }
-      if (kind === "qr" && l.data) {
-        const src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(l.data)}`;
-        return `<div style="${style}"><img src="${src}"/></div>`;
-      }
-      if (kind === "barcode" && l.data) return `<div style="${style}">${esc(l.data)}</div>`;
-      if (kind === "divider") return `<hr style="border:0;border-top:1px dashed #000"/>`;
-      if (kind === "feed") return `<br/>`.repeat(l.lines ?? 1);
-      return "";
-    })
-    .join("");
-  return `<html><body style="font-family:monospace;width:58mm;margin:0 auto">${body}</body></html>`;
-}
-
-export type PrintResult = { ok: boolean; method: "sunmi" | "dialog"; error?: string };
-
-function paymentIdOf(p: ReceiptPayload): string {
-  const r = p as unknown as Record<string, unknown>;
-  return fieldText(r.paymentId ?? r.payment_id ?? r.paymentID);
+  return out;
 }
 
 /**
- * The web kiosk prints its real 58mm receipt from
+ * Injected into the WebView. The web kiosk loads its real 58mm receipt from
  * GET /api/payments/{id}/print.html?format=thermal (then iframe.print(), which
- * does nothing in an Android WebView). This script, injected into the
- * WebView, catches that request, renders the same thermal HTML off-screen
- * with html2canvas at 384px (58mm @ 203dpi) and sends the PNG to the APK.
+ * does nothing in an Android WebView). We catch that request, render the same
+ * HTML off-screen and send its visible text lines (with CSS font-size, bold
+ * and alignment) to the APK.
  */
 export const PRINT_HOOK_JS = `(function(){
   if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
   var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;
-  var H2C = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
-  var DOTS = 384;
   var busy = {};
+  var SKIP = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEMPLATE:1, SVG:1, svg:1, IMG:1, HEAD:1, TITLE:1, META:1, LINK:1};
   function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
   function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
+  function extract(w, d){
+    var out = [];
+    function isBlock(el){ var s = w.getComputedStyle(el).display; return !/^(inline|inline-block|inline-flex|contents|none)$/.test(s) && el.tagName !== "BR"; }
+    function push(el, text){
+      var s = w.getComputedStyle(el);
+      var bold = parseInt(s.fontWeight, 10) >= 600;
+      var ta = s.textAlign, align = ta === "center" ? "center" : (ta === "right" || ta === "end") ? "right" : "left";
+      String(text).split("\\n").forEach(function(t){ if (t.trim()) out.push({text: t.trim(), px: parseFloat(s.fontSize) || 0, bold: bold, align: align}); });
+    }
+    function walk(el){
+      if (SKIP[el.tagName]) return;
+      var s = w.getComputedStyle(el);
+      if (s.display === "none" || s.visibility === "hidden") return;
+      if (el.tagName === "HR") { out.push({type:"divider"}); return; }
+      if (el.tagName === "TR") {
+        var cells = [].map.call(el.children, function(c){ return c.innerText.replace(/\\s+/g, " ").trim(); }).filter(Boolean);
+        var first = el.children[0] || el;
+        var bold = [].some.call(el.children, function(c){ return parseInt(w.getComputedStyle(c).fontWeight, 10) >= 600; });
+        if (cells.length) out.push({text: cells.join("\\t"), px: parseFloat(w.getComputedStyle(first).fontSize) || 0, bold: bold, align: "left"});
+        return;
+      }
+      var kids = [].slice.call(el.children);
+      if (!kids.some(isBlock)) { var t = el.innerText; if (t && t.trim()) push(el, t); return; }
+      [].forEach.call(el.childNodes, function(n){
+        if (n.nodeType === 3) { if (n.textContent.trim()) push(el, n.textContent); }
+        else if (n.nodeType === 1) { if (isBlock(n)) walk(n); else if (!SKIP[n.tagName] && n.innerText && n.innerText.trim()) push(n, n.innerText); }
+      });
+    }
+    walk(d.body);
+    return out;
+  }
   function render(html, id){
     var ifr = document.createElement("iframe");
-    ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:58mm;height:10px;border:0;background:#fff";
-    var tag = '<script src="' + H2C + '"><\\/script>';
-    ifr.srcdoc = /<\\/head>/i.test(html) ? html.replace(/<\\/head>/i, tag + "</head>") : tag + html;
+    ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:58mm;height:2000px;border:0;background:#fff";
+    ifr.srcdoc = html;
     var done = false;
     function finish(){ done = true; setTimeout(function(){ ifr.remove(); delete busy[id]; }, 500); }
     setTimeout(function(){ if (!done) { log("render timeout " + id); finish(); } }, 10000);
     ifr.onload = function(){
-      var tries = 0;
-      (function wait(){
-        var w = ifr.contentWindow, d = ifr.contentDocument;
-        if (!w || !w.html2canvas) { if (++tries < 80) return setTimeout(wait, 100); log("html2canvas niet geladen"); return finish(); }
-        var width = Math.max(d.documentElement.scrollWidth, d.body.scrollWidth) || 219;
-        var height = Math.max(d.body.scrollHeight, d.body.offsetHeight) || 10;
-        ifr.style.height = height + "px";
-        w.html2canvas(d.body, {scale: DOTS / width, backgroundColor: "#ffffff", width: width, height: height, windowWidth: width, windowHeight: height, useCORS: true, logging: false})
-          .then(function(c){ if (done) return; post({type:"PRINT_RECEIPT", data:{paymentId:id, image:c.toDataURL("image/png")}, source:"thermal-html"}); finish(); })
-          .catch(function(e){ log("html2canvas fout " + e); finish(); });
-      })();
+      try {
+        var lines = extract(ifr.contentWindow, ifr.contentDocument);
+        if (!done && lines.length) post({type:"PRINT_RECEIPT", data:{paymentId:id, lines:lines}, source:"thermal-html"});
+        else log("lege bon " + id);
+      } catch (e) { log("bon uitlezen fout " + e); }
+      finish();
     };
     document.body.appendChild(ifr);
   }
@@ -301,7 +294,7 @@ export const PRINT_HOOK_JS = `(function(){
       if (!m) return;
       var id = decodeURIComponent(m[1]);
       if (busy[id]) return; busy[id] = true;
-      var full = new URL(u.indexOf("/api/") === 0 || /^https?:/.test(u) ? u : "/api" + (u[0] === "/" ? u : "/" + u), location.origin);
+      var full = new URL(/^https?:/.test(u) || u.indexOf("/api/") === 0 ? u : "/api" + (u[0] === "/" ? u : "/" + u), location.origin);
       full.searchParams.set("format", "thermal");
       fetch(full.toString()).then(function(r){ return r.text(); }).then(function(html){ render(html, id); })
         .catch(function(e){ log("bon ophalen mislukt " + e); delete busy[id]; });
@@ -316,20 +309,19 @@ export const PRINT_HOOK_JS = `(function(){
 })(); true;`;
 
 const DEDUPE_MS = 15000; // same payment printed once (auto + manual triggers)
-const WAIT_FOR_ID_MS = 15000; // web auto-print fires ~3s later + render time
+const WAIT_FOR_ID_MS = 15000; // web auto-print fires ~3s after PRINT_RECEIPT
 let lastServerPrint = { id: "", at: 0 };
 
 /**
  * Entry point for every PRINT_RECEIPT message.
- * - With a paymentId → print the server receipt (deduped).
- * - Without → wait briefly for the web app's own print request; only if none
+ * - From the print hook (paymentId + lines) → print it (deduped).
+ * - Otherwise → wait for the web app's own receipt request; only if none
  *   arrives, print the field-based fallback receipt.
  */
 export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | null> {
   const id = paymentIdOf(p);
   const now = Date.now();
-  // Rendered thermal receipt from the web hook (identical to the browser bon).
-  if (id && p.image) {
+  if (id && Array.isArray(p.lines)) {
     if (lastServerPrint.id === id && now - lastServerPrint.at < DEDUPE_MS) {
       console.log("[Kiosk] Bon al geprint, overslaan:", id);
       return null;
@@ -345,18 +337,60 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   return printReceipt(p);
 }
 
+export type PrintResult = { ok: boolean; method: "ktp" | "dialog"; error?: string };
+
+let bound: Promise<boolean> | null = null;
+function bindKtp(): Promise<boolean> {
+  if (!ktp) return Promise.resolve(false);
+  if (!bound) {
+    bound = ktp.bindServer().catch((e) => {
+      console.warn("[Kiosk] KTP bindServer fout:", e);
+      return false;
+    });
+    bound.then((ok) => {
+      console.log("[Kiosk] KTP bindServer:", ok);
+      if (!ok) bound = null; // retry next time
+    });
+  }
+  return bound;
+}
+
+// Bind as soon as the app starts so the first receipt prints quickly.
+bindKtp();
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const HTML_PX: Record<Font, number> = { small: 10, normal: 12, large: 16, xlarge: 22 };
+
+function toHtml(lines: ReturnType<typeof toPrintLines>): string {
+  const body = lines
+    .map((l) => `<div style="text-align:${l.align};font-size:${HTML_PX[l.font]}px;font-weight:${l.bold ? 700 : 400};white-space:pre">${esc(l.text)}</div>`)
+    .join("");
+  return `<html><body style="font-family:monospace;width:58mm;margin:0 auto">${body}</body></html>`;
+}
+
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
-  if (sunmi && (await initSunmi())) {
+  const lines = toPrintLines(normalizeLines(p));
+  for (let i = 0; i < (p.feed ?? 3); i++) lines.push({ text: " ", font: "normal", bold: false, align: "left" });
+
+  if (ktp && (await bindKtp())) {
+    const size: Record<Font, number> = {
+      small: ktp.FONT_SMALL,
+      normal: ktp.FONT_NORMAL,
+      large: ktp.FONT_LARGE,
+      xlarge: ktp.FONT_XLARGE,
+    };
+    const items: KtpLine[] = lines.map((l) => ({ text: l.text, size: size[l.font], bold: l.bold, align: l.align }));
     try {
-      await printOnSunmi(p, sunmi);
-      return { ok: true, method: "sunmi" };
+      await ktp.printReceipt(items, PRINTER_GRAY, ktp.FONT_NORMAL);
+      return { ok: true, method: "ktp" };
     } catch (e) {
-      sunmiReady = null;
-      return { ok: false, method: "sunmi", error: String(e) };
+      console.warn("[Kiosk] KTP printfout:", e);
+      bound = null;
+      return { ok: false, method: "ktp", error: String(e) };
     }
   }
   try {
-    await Print.printAsync({ html: toHtml(p) });
+    await Print.printAsync({ html: toHtml(lines) });
     return { ok: true, method: "dialog" };
   } catch (e) {
     return { ok: false, method: "dialog", error: String(e) };

@@ -252,56 +252,60 @@ function toHtml(p: ReceiptPayload): string {
 
 export type PrintResult = { ok: boolean; method: "sunmi" | "dialog"; error?: string };
 
-// Same server the kiosk web app runs on (origin of the kiosk URL).
-const API_ORIGIN = (
-  process.env.EXPO_PUBLIC_KIOSK_URL ?? "https://app.surirent.sr/login"
-).match(/^https?:\/\/[^/]+/)?.[0];
-
 function paymentIdOf(p: ReceiptPayload): string {
   const r = p as unknown as Record<string, unknown>;
   return fieldText(r.paymentId ?? r.payment_id ?? r.paymentID);
 }
 
-// Fetch the exact receipt the browser prints, rendered by the server as image.
-async function fetchServerReceipt(paymentId: string): Promise<string | null> {
-  const url = `${API_ORIGIN}/api/payments/${encodeURIComponent(paymentId)}/image?format=thermal`;
-  console.log("[Kiosk] Serverbon ophalen:", url);
-  try {
-    const res = await fetch(url);
-    if (!res.ok) {
-      console.warn("[Kiosk] Serverbon niet gevonden:", res.status);
-      return null;
-    }
-    const blob = await res.blob();
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  } catch (e) {
-    console.warn("[Kiosk] Serverbon ophalen mislukt:", e);
-    return null;
-  }
-}
-
 /**
- * The web kiosk prints its real receipt via
- * GET /api/payments/{id}/print.html (then iframe.print(), which does nothing
- * in an Android WebView). This script, injected into the WebView, catches
- * that request and forwards the payment id, so the APK prints the exact same
- * server receipt.
+ * The web kiosk prints its real 58mm receipt from
+ * GET /api/payments/{id}/print.html?format=thermal (then iframe.print(), which
+ * does nothing in an Android WebView). This script, injected into the
+ * WebView, catches that request, renders the same thermal HTML off-screen
+ * with html2canvas at 384px (58mm @ 203dpi) and sends the PNG to the APK.
  */
 export const PRINT_HOOK_JS = `(function(){
   if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
   var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;
+  var H2C = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
+  var DOTS = 384;
+  var busy = {};
+  function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
+  function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
+  function render(html, id){
+    var ifr = document.createElement("iframe");
+    ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:58mm;height:10px;border:0;background:#fff";
+    var tag = '<script src="' + H2C + '"><\\/script>';
+    ifr.srcdoc = /<\\/head>/i.test(html) ? html.replace(/<\\/head>/i, tag + "</head>") : tag + html;
+    var done = false;
+    function finish(){ done = true; setTimeout(function(){ ifr.remove(); delete busy[id]; }, 500); }
+    setTimeout(function(){ if (!done) { log("render timeout " + id); finish(); } }, 10000);
+    ifr.onload = function(){
+      var tries = 0;
+      (function wait(){
+        var w = ifr.contentWindow, d = ifr.contentDocument;
+        if (!w || !w.html2canvas) { if (++tries < 80) return setTimeout(wait, 100); log("html2canvas niet geladen"); return finish(); }
+        var width = Math.max(d.documentElement.scrollWidth, d.body.scrollWidth) || 219;
+        var height = Math.max(d.body.scrollHeight, d.body.offsetHeight) || 10;
+        ifr.style.height = height + "px";
+        w.html2canvas(d.body, {scale: DOTS / width, backgroundColor: "#ffffff", width: width, height: height, windowWidth: width, windowHeight: height, useCORS: true, logging: false})
+          .then(function(c){ if (done) return; post({type:"PRINT_RECEIPT", data:{paymentId:id, image:c.toDataURL("image/png")}, source:"thermal-html"}); finish(); })
+          .catch(function(e){ log("html2canvas fout " + e); finish(); });
+      })();
+    };
+    document.body.appendChild(ifr);
+  }
   function check(url){
     try {
-      var m = re.exec(String(url));
-      if (m && window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({type:"PRINT_RECEIPT", data:{paymentId: decodeURIComponent(m[1])}, source:"print-html"}));
-      }
-    } catch (e) {}
+      var u = String(url), m = re.exec(u);
+      if (!m) return;
+      var id = decodeURIComponent(m[1]);
+      if (busy[id]) return; busy[id] = true;
+      var full = new URL(u.indexOf("/api/") === 0 || /^https?:/.test(u) ? u : "/api" + (u[0] === "/" ? u : "/" + u), location.origin);
+      full.searchParams.set("format", "thermal");
+      fetch(full.toString()).then(function(r){ return r.text(); }).then(function(html){ render(html, id); })
+        .catch(function(e){ log("bon ophalen mislukt " + e); delete busy[id]; });
+    } catch (e) { log("hook fout " + e); }
   }
   var open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url){ check(url); return open.apply(this, arguments); };
@@ -312,7 +316,7 @@ export const PRINT_HOOK_JS = `(function(){
 })(); true;`;
 
 const DEDUPE_MS = 15000; // same payment printed once (auto + manual triggers)
-const WAIT_FOR_ID_MS = 6000; // web auto-print fires ~3s after PRINT_RECEIPT
+const WAIT_FOR_ID_MS = 15000; // web auto-print fires ~3s later + render time
 let lastServerPrint = { id: "", at: 0 };
 
 /**
@@ -324,7 +328,8 @@ let lastServerPrint = { id: "", at: 0 };
 export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | null> {
   const id = paymentIdOf(p);
   const now = Date.now();
-  if (id) {
+  // Rendered thermal receipt from the web hook (identical to the browser bon).
+  if (id && p.image) {
     if (lastServerPrint.id === id && now - lastServerPrint.at < DEDUPE_MS) {
       console.log("[Kiosk] Bon al geprint, overslaan:", id);
       return null;
@@ -341,12 +346,6 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
 }
 
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
-  // Prefer the server-rendered receipt so APK and browser bons are identical.
-  const paymentId = paymentIdOf(p);
-  if (paymentId) {
-    const image = await fetchServerReceipt(paymentId);
-    if (image) p = { type: "PRINT_RECEIPT", image, cut: p.cut, feed: p.feed };
-  }
   if (sunmi && (await initSunmi())) {
     try {
       await printOnSunmi(p, sunmi);

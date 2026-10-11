@@ -23,6 +23,7 @@ import {
   handleReceipt,
   parseReceiptMessage,
   setPrintStatusListener,
+  setWebInjector,
 } from "@/src/printer/receipt";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -77,6 +78,7 @@ export default function KioskScreen() {
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     setPrintStatus(null);
+    setWebInjector((js) => webRef.current?.injectJavaScript(js));
     setPrintStatusListener((msg, kind) => {
       setPrintStatus({ msg, kind });
       if (statusTimer.current) clearTimeout(statusTimer.current);
@@ -88,13 +90,7 @@ export default function KioskScreen() {
   const onWebMessage = useCallback(async (data: string) => {
     const payload = parseReceiptMessage(data);
     if (!payload) return;
-    const result = await handleReceipt(payload);
-    if (!result) return;
-    console.log("[Kiosk] Printresultaat:", JSON.stringify(result));
-    // Let the web app know how printing went.
-    webRef.current?.injectJavaScript(
-      `window.dispatchEvent(new CustomEvent("PRINT_RESULT",{detail:${JSON.stringify(result)}}));true;`,
-    );
+    await handleReceipt(payload);
   }, []);
 
   // ---- Kiosk lock lifecycle ---------------------------------------------

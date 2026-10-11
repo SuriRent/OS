@@ -49,6 +49,15 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
     console.log("[Kiosk] web:", msg.message);
     return null;
   }
+  if (msg.type === "PRINT_READY") {
+    console.log("[Kiosk] PRINT_READY", msg.source, msg.widthPx, "x", msg.heightPx);
+    printReady(msg as unknown as { html: string; widthPx: number; heightPx: number });
+    return null;
+  }
+  if (msg.type === "PRINT_FAILED") {
+    status(`Bon ophalen mislukt: ${msg.error}`, "error");
+    return null;
+  }
   console.log("[Kiosk] WebView message ontvangen:", raw.length > 2000 ? raw.slice(0, 2000) + "…" : raw);
   const type = String(msg.type ?? msg.action ?? "").toUpperCase();
   if (type !== "PRINT_RECEIPT") return null;
@@ -72,6 +81,7 @@ const FIELDS: { label: string; keys: string[] }[] = [
 const KNOWN_KEYS = new Set([
   "type", "action", "data", "payload", "receipt", "lines", "text", "html", "source",
   "paymentId", "payment_id", "paymentID", "id", "printer", "printerType", "paper", "paperSize",
+  "url", "printUrl", "print_url", "receiptUrl", "receipt_url",
   "title", "company", "companyName", "company_name", "header", "footer", "currency", "description", "omschrijving",
   ...FIELDS.flatMap((f) => f.keys),
 ]);
@@ -124,40 +134,74 @@ function fieldsHtml(p: ReceiptPayload): string {
     )
     .join("");
   return `<html><head><meta charset="utf-8"><style>
-@page { size: 58mm auto; margin: 0; }
-body { font-family: monospace; width: 58mm; margin: 0 auto; padding: 2mm; box-sizing: border-box; }
+body { font-family: monospace; margin: 0; padding: 2mm; box-sizing: border-box; }
 hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }
 </style></head><body>${body}</body></html>`;
 }
 
 /**
  * Injected into the WebView.
- * - Catches GET /api/payments/{id}/print.html (web kiosk receipt; its own
- *   iframe.print() does nothing in an Android WebView) and sends that HTML.
- * - Replaces window.print() so a web "print" sends the current page HTML.
+ * - window.__kioskRender({url|html, paper}) fetches/renders a receipt
+ *   off-screen at the paper width, measures its real height and posts
+ *   PRINT_READY {html, widthPx, heightPx} → APK prints on an exact-size page.
+ * - Catches GET /api/payments/{id}/print.html (web kiosk receipt).
+ * - Replaces window.print() so a web "print" prints the current page.
  */
 export const PRINT_HOOK_JS = `(function(){
   if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
   var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;
   var busy = {};
+  var origFetch = window.fetch ? window.fetch.bind(window) : null;
   function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
   function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
-  function withBase(html){
-    var base = '<base href="' + location.origin + '/">';
-    return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function(h){ return h + base; }) : base + html;
+  function inject(html, css){
+    var head = '<base href="' + location.origin + '/"><style id="kiosk-print">' + css + '</style>';
+    return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function(h){ return h + head; }) : head + html;
   }
+  function render(html, paper, source){
+    var mm = paper === "80mm" ? 80 : 58;
+    var px = Math.round(mm * 96 / 25.4);
+    var base = "@page{margin:0}html,body{margin:0 !important;background:#fff}";
+    var ifr = document.createElement("iframe");
+    ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:" + px + "px;height:10px;border:0;background:#fff";
+    ifr.srcdoc = inject(html, base);
+    var done = false;
+    function finish(){ done = true; setTimeout(function(){ ifr.remove(); }, 300); }
+    setTimeout(function(){ if (!done) { log("render timeout"); finish(); } }, 10000);
+    ifr.onload = function(){
+      setTimeout(function(){
+        try {
+          var d = ifr.contentDocument;
+          var sw = Math.max(d.documentElement.scrollWidth, d.body.scrollWidth);
+          var zoom = sw > px + 1 ? px / sw : 1;
+          var css = base + (zoom < 1 ? "body{zoom:" + zoom.toFixed(4) + "}" : "");
+          if (zoom < 1) d.body.style.zoom = zoom;
+          var h = Math.ceil(Math.max(d.documentElement.scrollHeight, d.body.scrollHeight, d.body.getBoundingClientRect().height * zoom));
+          post({type:"PRINT_READY", html: inject(html, css), widthPx: px, heightPx: h, paper: mm + "mm", source: source});
+        } catch (e) { log("bon meten fout " + e); }
+        finish();
+      }, 300);
+    };
+    document.body.appendChild(ifr);
+  }
+  window.__kioskRender = function(o){
+    o = o || {};
+    if (o.html) return render(o.html, o.paper, o.source || "html");
+    if (!o.url) return;
+    var full = new URL(o.url, location.origin);
+    origFetch(full.toString()).then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(function(html){ render(html, o.paper, "url"); })
+      .catch(function(e){ log("bon ophalen mislukt " + e); post({type:"PRINT_FAILED", error:String(e)}); });
+  };
   function check(url){
     try {
       var u = String(url), m = re.exec(u);
       if (!m) return;
       var id = decodeURIComponent(m[1]);
       if (busy[id]) return; busy[id] = true;
+      setTimeout(function(){ delete busy[id]; }, 5000);
       var full = new URL(/^https?:/.test(u) || u.indexOf("/api/") === 0 ? u : "/api" + (u[0] === "/" ? u : "/" + u), location.origin);
-      full.searchParams.delete("preview");
-      fetch(full.toString()).then(function(r){ return r.text(); })
-        .then(function(html){ post({type:"PRINT_RECEIPT", data:{paymentId:id, html:withBase(html)}, source:"print-html"}); })
-        .catch(function(e){ log("bon ophalen mislukt " + e); })
-        .then(function(){ setTimeout(function(){ delete busy[id]; }, 5000); });
+      window.__kioskRender({url: full.toString(), paper: window.__kioskPaper});
     } catch (e) { log("hook fout " + e); }
   }
   var open = XMLHttpRequest.prototype.open;
@@ -167,7 +211,10 @@ export const PRINT_HOOK_JS = `(function(){
     window.fetch = function(input){ check(input && input.url ? input.url : input); return f.apply(this, arguments); };
   }
   window.print = function(){
-    post({type:"PRINT_RECEIPT", data:{html:withBase("<!DOCTYPE html>" + document.documentElement.outerHTML)}, source:"window.print"});
+    var bon = document.getElementById("bon");
+    var html = bon ? "<!DOCTYPE html><html><head>" + document.head.innerHTML + "</head><body>" + bon.outerHTML + "</body></html>"
+                   : "<!DOCTYPE html>" + document.documentElement.outerHTML;
+    render(html, window.__kioskPaper, "window.print");
   };
 })(); true;`;
 
@@ -182,19 +229,48 @@ function status(msg: string, kind: "info" | "ok" | "error" = "info") {
   statusFn(msg, kind);
 }
 
+// Runs JS in the kiosk WebView (set by the screen).
+let inject: (js: string) => void = () => {};
+export function setWebInjector(fn: (js: string) => void) {
+  inject = fn;
+}
+function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
+  inject(`window.__kioskPaper=${JSON.stringify(opts.paper)};window.__kioskRender(${JSON.stringify(opts)});true;`);
+}
+
 export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
 const WAIT_FOR_HTML_MS = 9000; // web auto-print fires ~3s after PRINT_RECEIPT
-let lastHtmlPrint = 0;
+let lastPrint = 0;
 let dialogOpen = false;
 
-async function openDialog(html: string): Promise<PrintResult> {
-  if (dialogOpen) return { ok: false, method: "dialog", error: "Printvenster is al open" };
+function paperOf(p: Record<string, unknown>): "58mm" | "80mm" {
+  const v = String(p.paper ?? p.paperSize ?? p.paper_size ?? p.paperWidth ?? "");
+  return v.includes("80") ? "80mm" : "58mm";
+}
+
+function urlOf(p: Record<string, unknown>): string {
+  const v = p.url ?? p.printUrl ?? p.print_url ?? p.receiptUrl ?? p.receipt_url;
+  return typeof v === "string" && /^https?:\/\/|^\//.test(v) ? v : "";
+}
+
+/** PRINT_READY from the WebView: exact receipt HTML + measured size. */
+export async function printReady(msg: { html: string; widthPx: number; heightPx: number }): Promise<PrintResult | null> {
+  const now = Date.now();
+  if (dialogOpen || now - lastPrint < DEDUPE_MS) {
+    console.log("[Kiosk] Bon al in printvenster, overslaan");
+    return null;
+  }
+  lastPrint = now;
   dialogOpen = true;
+  // expo-print renders HTML into a PDF page of width x height points
+  // (default US Letter!). 1 CSS px = 0.75 pt → page exactly as wide as the paper.
+  const width = Math.round(msg.widthPx * 0.75);
+  const height = Math.max(width, Math.ceil(msg.heightPx * 0.75) + 6);
   try {
     status("Printvenster openen...");
-    await Print.printAsync({ html });
+    await Print.printAsync({ html: msg.html, width, height });
     return { ok: true, method: "dialog" };
   } catch (e) {
     status(`Printvenster mislukt: ${String(e)}`, "error");
@@ -205,21 +281,23 @@ async function openDialog(html: string): Promise<PrintResult> {
 }
 
 /**
- * Entry point for every PRINT_RECEIPT message: opens the system print dialog.
- * Messages without HTML wait briefly for the real receipt HTML first.
+ * Entry point for every PRINT_RECEIPT message.
+ * - url (real kiosk receipt) or html → render + measure in the WebView → printReady.
+ * - fields only → wait for the real receipt; otherwise print a simple one.
  */
 export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | null> {
-  const now = Date.now();
-  if (p.html) {
-    if (now - lastHtmlPrint < DEDUPE_MS) {
-      console.log("[Kiosk] Bon al in printvenster, overslaan");
-      return null;
-    }
-    lastHtmlPrint = now;
-    return openDialog(p.html);
+  const rec = p as unknown as Record<string, unknown>;
+  const paper = paperOf(rec);
+  const url = urlOf(rec);
+  if (url || p.html) {
+    status("Bon wordt opgemaakt...");
+    renderInWeb(url ? { url, paper } : { html: p.html, paper });
+    return null;
   }
+  const now = Date.now();
   status("Betaling ontvangen, bon wordt opgehaald...");
   await new Promise((r) => setTimeout(r, WAIT_FOR_HTML_MS));
-  if (lastHtmlPrint >= now - 1000) return null;
-  return openDialog(fieldsHtml(p));
+  if (lastPrint >= now - 1000) return null;
+  renderInWeb({ html: fieldsHtml(p), paper });
+  return null;
 }

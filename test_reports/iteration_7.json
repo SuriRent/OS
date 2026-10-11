@@ -1,0 +1,37 @@
+{
+  "summary": "Frontend-only validation of the KTP print status + fallback feature. (1) Expo web preview still loads cleanly on mobile viewport (375x667): kiosk-root and admin-tap-zone are present, no error elements, no page errors, branded loading overlay renders. (2) Unit-tested /app/frontend/src/printer/receipt.ts in Node by compiling TS -> JS and aliasing expo-print, expo-modules-core and react-native to stubs. All four printReceipt/handleReceipt scenarios behave as spec'd: no KTP module -> status toast 'Bon ontvangen, printen...' then error 'Printfout: KTP-printermodule ontbreekt in deze app-build. Printvenster wordt geopend...' and expo-print.printAsync called exactly once (dialog fallback); bindServer()->false -> same toast sequence with 'KTP printserver niet gevonden (bindServer mislukt)' and dialog fallback; printReceipt throws -> error toast with the thrown message and dialog fallback; success -> only 'Bon ontvangen, printen...' then 'Bon geprint' and NO dialog call. parseReceiptMessage correctly flattens the double-encoded {type:'PRINT_RECEIPT', data:{...}} payload (data merged onto top-level), and handleReceipt without id+lines waits ~9s (measured 9.0s) then prints a 13-line fallback receipt containing all six labels (Naam, Appartement, Bedrag, Methode, Datum, Kwitantienr) and all six values (Jan, A1, SRD 100,00, Contant, 10-10-2026, KW2026-1). (3) PRINT_HOOK_JS tested in a real browser: route-intercepted **/payments/test1/print.html* to serve the real /app/docs/surirent_bon_58mm.html template, stubbed window.ReactNativeWebView.postMessage, evaluated the hook string compiled from receipt.ts, and fired `new XMLHttpRequest().open('GET', origin+'/api/payments/test1/print.html')`. Result: exactly one PRINT_RECEIPT message posted with data.paymentId='test1', 37 non-empty lines, source='thermal-html', containing SuriRent/HUURBETALING/KW2026-1/Jan Testman/SRD 100,00/Contant (5/5 content checks). (4) Toast UI in app/index.tsx was reviewed: testID='print-status-toast' is wired to setPrintStatusListener, auto-dismisses after 5s (info/ok) / 12s (error), and swaps background to colors.error / colors.success by kind. Cannot be exercised on web because native KTP messages never fire, but the code path is correct. All 100% of requested checks pass.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_7.json",
+    "/tmp/receipt_test/runner.js",
+    "/tmp/receipt_test/receipt.ts",
+    "/tmp/receipt_test/stubs/expo-print.ts",
+    "/tmp/receipt_test/stubs/expo-modules-core.ts",
+    "/tmp/receipt_test/stubs/react-native.ts",
+    "/tmp/receipt_test/dump_hook.js",
+    "/tmp/receipt_test/print_hook.js"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "receipt.ts: PRINT_HOOK_JS correctly posts source='thermal-html' and the hook de-duplicates per paymentId via `busy[id]` plus a 10s render timeout - good defensive coding.",
+    "receipt.ts handleReceipt: WAIT_FOR_ID_MS=9000 and DEDUPE_MS=15000 constants are sensible; dedupe is scoped by paymentId so the automatic auto-print won't double-print after a manual trigger.",
+    "receipt.ts printReceipt: fallback to expo-print.printAsync is guaranteed in all three failure branches (missing module / bindServer false / printReceipt throw) and the user ALWAYS gets a visible toast - matches the user-reported bug fix exactly.",
+    "receipt.ts: bindKtp() is kicked off at module load (line 380) so first receipt prints without the bindServer latency - good UX decision.",
+    "app/index.tsx: toast dismiss timer is cleared on next status event (good) and listener is unregistered on unmount (no leak).",
+    "app/index.tsx line 241: `pointerEvents=\"none\"` on <View> is the legacy prop form; recent RN prefers `style={{pointerEvents:'none'}}`. Not breaking in RN 0.76 but worth watching.",
+    "Stale 'withPermissions is not a function' line in /var/log/supervisor/expo.err.log is pre-existing (noted in iteration_6) and unrelated to this change; current Expo process is RUNNING and serves 200 OK."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% - 4/4 printer scenarios + parseReceiptMessage + 9s fallback flow + PRINT_HOOK_JS end-to-end + web preview load"},
+  "seed_data_creation": "None in app DB. Test artifacts under /tmp/receipt_test (TypeScript stubs, compiled JS, dumped print_hook.js, pytest-like runner.js). Sample 58mm HTML rendered from /app/docs/surirent_bon_58mm.html with placeholders substituted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Native KTP module cannot run in web preview (requires real APK on KTP device). This iteration validated the pure-JS layer: /app/frontend/src/printer/receipt.ts (parseReceiptMessage, handleReceipt, printReceipt, setPrintStatusListener, PRINT_HOOK_JS). Reusable node harness lives in /tmp/receipt_test: `tsc && node runner.js` reruns all four KTP scenarios + the ~9s field-fallback flow with assertions. Hook end-to-end was verified in a real browser via Playwright route-interception of **/payments/test1/print.html* - see the second mcp_browser_automation call in this iteration. Public URL = EXPO_PUBLIC_BACKEND_URL (https://kiosk-launcher-5.preview.emergentagent.com). Admin PIN default = 1234. On-device verification still required for actual KTP printing (bindServer -> printText AIDL loop) and the Android print dialog fallback.",
+  "rca_of_issue": "Not applicable - this run is a verification test of a feature addition (print status toast + timeouts + expo-print fallback). The original user bug ('test payment on KTP device prints nothing and no print dialog appears') is addressed by three independent safety nets that this test validated: (a) a user-visible toast is now shown for every print attempt (info -> error / ok) so silent failures are impossible; (b) bindServer and printReceipt are wrapped in withTimeout (25s / 30s) so the UI never hangs forever; (c) whenever the KTP module is missing, bindServer returns false, or printReceipt throws, expo-print.printAsync is unconditionally invoked - test proved printAsync is called exactly once in each of those three branches. On-device confirmation on the actual KTP device is the only remaining step and must be done in a real APK."
+}

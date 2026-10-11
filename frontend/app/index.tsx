@@ -22,6 +22,7 @@ import {
   PRINT_HOOK_JS,
   handleReceipt,
   parseReceiptMessage,
+  setPrintStatusListener,
 } from "@/src/printer/receipt";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -72,6 +73,18 @@ export default function KioskScreen() {
 
 
   // ---- Receipt printing (PRINT_RECEIPT messages from the web kiosk) -----
+  const [printStatus, setPrintStatus] = useState<{ msg: string; kind: "info" | "ok" | "error" } | null>(null);
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setPrintStatus(null);
+    setPrintStatusListener((msg, kind) => {
+      setPrintStatus({ msg, kind });
+      if (statusTimer.current) clearTimeout(statusTimer.current);
+      statusTimer.current = setTimeout(() => setPrintStatus(null), kind === "error" ? 12000 : 5000);
+    });
+    return () => setPrintStatusListener(() => {});
+  }, []);
+
   const onWebMessage = useCallback(async (data: string) => {
     const payload = parseReceiptMessage(data);
     if (!payload) return;
@@ -221,6 +234,22 @@ export default function KioskScreen() {
         style={[styles.tapZone, { top: insets.top }]}
       />
 
+      {/* Print status toast, so printer problems are visible on the kiosk. */}
+      {printStatus && (
+        <View
+          testID="print-status-toast"
+          pointerEvents="none"
+          style={[
+            styles.printToast,
+            { top: insets.top + 12 },
+            printStatus.kind === "error" && { backgroundColor: colors.error },
+            printStatus.kind === "ok" && { backgroundColor: colors.success },
+          ]}
+        >
+          <Text style={styles.printToastText}>🖨  {printStatus.msg}</Text>
+        </View>
+      )}
+
       {/* Small banner shown after an admin unlocks the kiosk. */}
       {unlocked && !pinVisible && (
         <View style={[styles.unlockedBar, { bottom: insets.bottom + 16 }]} testID="kiosk-unlocked-bar">
@@ -347,6 +376,20 @@ const useStyles = makeStyles((colors) => ({
     left: 0,
     width: 64,
     height: 64,
+  },
+  printToast: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    backgroundColor: colors.surfaceInverse,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  printToastText: {
+    color: colors.onSurfaceInverse,
+    fontSize: 15,
+    fontWeight: "600",
   },
   unlockedBar: {
     position: "absolute",

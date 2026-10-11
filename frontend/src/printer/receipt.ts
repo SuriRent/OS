@@ -308,8 +308,26 @@ export const PRINT_HOOK_JS = `(function(){
   }
 })(); true;`;
 
+// ---- On-screen status (so problems are visible on the kiosk) -------------
+type StatusFn = (msg: string, kind: "info" | "ok" | "error") => void;
+let statusFn: StatusFn = () => {};
+export function setPrintStatusListener(fn: StatusFn) {
+  statusFn = fn;
+}
+function status(msg: string, kind: "info" | "ok" | "error" = "info") {
+  console.log(`[Kiosk] status(${kind}): ${msg}`);
+  statusFn(msg, kind);
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what}: geen antwoord na ${ms / 1000}s`)), ms)),
+  ]);
+}
+
 const DEDUPE_MS = 15000; // same payment printed once (auto + manual triggers)
-const WAIT_FOR_ID_MS = 15000; // web auto-print fires ~3s after PRINT_RECEIPT
+const WAIT_FOR_ID_MS = 9000; // web auto-print fires ~3s after PRINT_RECEIPT
 let lastServerPrint = { id: "", at: 0 };
 
 /**
@@ -327,13 +345,16 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
       return null;
     }
     lastServerPrint = { id, at: now };
+    status("Bon ontvangen, printen...");
     return printReceipt(p);
   }
+  status("Betaling ontvangen, bon wordt opgehaald...");
   await new Promise((r) => setTimeout(r, WAIT_FOR_ID_MS));
   if (lastServerPrint.at >= now - 1000) {
     console.log("[Kiosk] Serverbon al geprint, tekstbon overslaan");
     return null;
   }
+  status("Serverbon niet ontvangen, korte bon printen...");
   return printReceipt(p);
 }
 
@@ -343,7 +364,7 @@ let bound: Promise<boolean> | null = null;
 function bindKtp(): Promise<boolean> {
   if (!ktp) return Promise.resolve(false);
   if (!bound) {
-    bound = ktp.bindServer().catch((e) => {
+    bound = withTimeout(ktp.bindServer(), 25000, "bindServer").catch((e) => {
       console.warn("[Kiosk] KTP bindServer fout:", e);
       return false;
     });
@@ -371,8 +392,17 @@ function toHtml(lines: ReturnType<typeof toPrintLines>): string {
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
   const lines = toPrintLines(normalizeLines(p));
   for (let i = 0; i < (p.feed ?? 3); i++) lines.push({ text: " ", font: "normal", bold: false, align: "left" });
+  if (!lines.some((l) => l.text.trim())) {
+    status("Bon is leeg, niets te printen", "error");
+    return { ok: false, method: "ktp", error: "empty" };
+  }
 
-  if (ktp && (await bindKtp())) {
+  let ktpError = "";
+  if (!ktp) {
+    ktpError = "KTP-printermodule ontbreekt in deze app-build";
+  } else if (!(await bindKtp())) {
+    ktpError = "KTP printserver niet gevonden (bindServer mislukt)";
+  } else {
     const size: Record<Font, number> = {
       small: ktp.FONT_SMALL,
       normal: ktp.FONT_NORMAL,
@@ -381,18 +411,22 @@ export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
     };
     const items: KtpLine[] = lines.map((l) => ({ text: l.text, size: size[l.font], bold: l.bold, align: l.align }));
     try {
-      await ktp.printReceipt(items, PRINTER_GRAY, ktp.FONT_NORMAL);
+      await withTimeout(ktp.printReceipt(items, PRINTER_GRAY, ktp.FONT_NORMAL), 30000, "printText");
+      status("Bon geprint", "ok");
       return { ok: true, method: "ktp" };
     } catch (e) {
-      console.warn("[Kiosk] KTP printfout:", e);
       bound = null;
-      return { ok: false, method: "ktp", error: String(e) };
+      ktpError = e instanceof Error ? e.message : String(e);
     }
   }
+  console.warn("[Kiosk] KTP printfout:", ktpError);
+  status(`Printfout: ${ktpError}. Printvenster wordt geopend...`, "error");
+  // Never leave the user without a receipt: fall back to the Android print dialog.
   try {
     await Print.printAsync({ html: toHtml(lines) });
-    return { ok: true, method: "dialog" };
+    return { ok: true, method: "dialog", error: ktpError };
   } catch (e) {
-    return { ok: false, method: "dialog", error: String(e) };
+    status(`Printvenster mislukt: ${String(e)}`, "error");
+    return { ok: false, method: "dialog", error: `${ktpError}; ${String(e)}` };
   }
 }

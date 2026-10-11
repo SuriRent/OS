@@ -197,9 +197,14 @@ class KtpPrinterModule : Module() {
       return
     }
     try {
-      // 1. Printer status
-      val state = p.printerState
+      // 1. Printer status (open the printer once if it reports NOT_OPEN)
+      var state = p.printerState
       Log.i(TAG, "getPrinterState = ${stateName(state)}")
+      if (state == PrinterConstant.PrinterState.PRINTER_STATE_NOT_OPEN) {
+        try { p.prnInit() } catch (e: Exception) { Log.w(TAG, "prnInit failed", e) }
+        state = p.printerState
+        Log.i(TAG, "getPrinterState na prnInit = ${stateName(state)}")
+      }
       if (state != PrinterConstant.PrinterState.PRINTER_STATE_NORMAL) {
         promise.reject("E_STATE", "Printer niet beschikbaar: ${stateName(state)}", null)
         return
@@ -214,8 +219,12 @@ class KtpPrinterModule : Module() {
       val items = lines.map { toItem(it) }
       Log.i(TAG, "printText: ${items.size} regels")
       p.printText(items, object : AidlPrinterListener.Stub() {
+        private var settled = false
+
         override fun onPrintFinish() {
           Log.i(TAG, "onPrintFinish")
+          if (settled) return
+          settled = true
           close(p)
           promise.resolve(true)
         }
@@ -223,6 +232,8 @@ class KtpPrinterModule : Module() {
         override fun onError(code: Int) {
           val msg = errorName(code)
           Log.e(TAG, "AidlPrinterListener.onError($code): $msg")
+          if (settled) return
+          settled = true
           close(p)
           promise.reject("E_PRINT_$code", msg, null)
         }

@@ -9,24 +9,13 @@ import * as Print from "expo-print";
  *     GET /api/payments/{id}/print.html → exact same receipt as the browser.
  *  2. window.print() called by the web app → the current page (its
  *     @media print CSS applies).
- *  3. A PRINT_RECEIPT message with fields (naam, bedrag, ...) → simple receipt.
+ *  3. A PRINT_RECEIPT message with fields → the 26-line kiosk receipt
+ *     (receiptHtml), which takes priority over url/html.
  */
-
-type Align = "left" | "center" | "right";
-
-export type ReceiptLine = {
-  type?: "text" | "divider";
-  text?: string;
-  align?: Align;
-  bold?: boolean;
-  big?: boolean;
-};
 
 export type ReceiptPayload = {
   type: "PRINT_RECEIPT";
   html?: string;
-  lines?: ReceiptLine[];
-  text?: string;
 };
 
 // Decode JSON (also double-encoded strings) without throwing.
@@ -69,74 +58,104 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
   return { ...msg, ...(nested ?? {}), type: "PRINT_RECEIPT" } as ReceiptPayload;
 }
 
-// Receipt fields sent by the web kiosk, with accepted key aliases.
-const FIELDS: { label: string; keys: string[] }[] = [
-  { label: "Naam", keys: ["name", "naam", "tenant", "tenantName", "tenant_name", "huurder", "customer", "customerName", "customer_name", "klant"] },
-  { label: "Appartement", keys: ["apartment", "appartement", "apartmentName", "apartment_name", "apartmentNumber", "apartment_number", "unit", "unitName", "room", "kamer"] },
-  { label: "Bedrag", keys: ["amount", "bedrag", "total", "totaal", "amountPaid", "amount_paid", "price"] },
-  { label: "Methode", keys: ["method", "methode", "paymentMethod", "payment_method", "betaalmethode"] },
-  { label: "Datum", keys: ["date", "datum", "paymentDate", "payment_date", "paidAt", "paid_at", "createdAt", "created_at"] },
-  { label: "Kwitantienr", keys: ["receiptNumber", "receipt_number", "receiptNo", "receipt_no", "kwitantienummer", "kwitantie_nummer", "kwitantieNummer", "kwitantie", "receiptId", "receipt_id", "number", "nummer"] },
-];
-const KNOWN_KEYS = new Set([
-  "type", "action", "data", "payload", "receipt", "lines", "text", "html", "source",
-  "paymentId", "payment_id", "paymentID", "id", "printer", "printerType", "paper", "paperSize",
-  "url", "printUrl", "print_url", "receiptUrl", "receipt_url",
-  "title", "company", "companyName", "company_name", "header", "footer", "currency", "description", "omschrijving",
-  ...FIELDS.flatMap((f) => f.keys),
-]);
+// Receipt fields from PRINT_RECEIPT, with accepted key aliases.
+const F = {
+  bedrijfsnaam: ["bedrijfsnaam", "company_name", "companyName", "company", "verhuurder", "landlord_name", "landlordName"],
+  adres: ["adres", "address", "bedrijfsadres", "landlord_address", "landlordAddress", "company_address"],
+  telefoon: ["telefoon", "tel", "phone", "telephone", "landlord_phone", "landlordPhone", "company_phone"],
+  kwitantie: ["kwitantie", "kwitantienummer", "kwitantie_nummer", "kwitantieNummer", "receiptNumber", "receipt_number", "receiptNo", "nummer"],
+  datum: ["datum", "date", "paymentDate", "payment_date", "paidAt", "paid_at"],
+  naam: ["naam", "huurder", "name", "tenant", "tenantName", "tenant_name", "klant", "customer", "customerName"],
+  appartement: ["appartement", "apartment", "apartmentName", "apartment_name", "unit", "unitName", "kamer"],
+  vestiging: ["vestiging", "branch", "branchName", "branch_name", "locatie", "location"],
+  omschrijving: ["omschrijving", "description", "beschrijving"],
+  bedrag: ["bedrag", "amount", "betaald", "amountPaid", "amount_paid", "total", "totaal"],
+  methode: ["methode", "betaalwijze", "betaalmethode", "method", "paymentMethod", "payment_method"],
+  openstaand: ["openstaand", "outstanding", "remaining", "balance", "saldo", "open"],
+  opmerking: ["opmerking", "note", "notes", "remark", "comment"],
+} as const;
 
 function fieldText(v: unknown): string {
   if (v == null || v === "") return "";
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
-    return String(o.name ?? o.naam ?? o.number ?? o.label ?? JSON.stringify(v));
+    return String(o.name ?? o.naam ?? o.number ?? o.label ?? "");
   }
-  return String(v);
+  return String(v).trim();
 }
 
-function fieldLines(p: ReceiptPayload): ReceiptLine[] {
+function pick(r: Record<string, unknown>, keys: readonly string[]): string {
+  for (const k of keys) {
+    const v = fieldText(r[k]);
+    if (v) return v;
+  }
+  return "";
+}
+
+/** True when the message carries receipt fields (not only a url/html). */
+function hasFields(p: ReceiptPayload): boolean {
   const r = p as unknown as Record<string, unknown>;
-  const pick = (keys: string[]) => keys.map((k) => fieldText(r[k])).find(Boolean) ?? "";
-  const rows: ReceiptLine[] = [];
-  for (const f of FIELDS) {
-    let value = pick(f.keys);
-    if (!value) continue;
-    if (f.label === "Bedrag" && r.currency && !value.includes(String(r.currency))) value = `${r.currency} ${value}`;
-    rows.push({ text: `${f.label}: ${value}`, ...(f.label === "Bedrag" ? { big: true, bold: true } : {}) });
-  }
-  const desc = fieldText(r.description ?? r.omschrijving);
-  if (desc) rows.push({ text: `Omschrijving: ${desc}` });
-  for (const [k, v] of Object.entries(r)) {
-    if (KNOWN_KEYS.has(k) || v == null || typeof v === "object") continue;
-    rows.push({ text: `${k}: ${v}` });
-  }
-  if (!rows.length) return [];
-  const title = fieldText(r.company_name ?? r.companyName ?? r.company ?? r.title ?? r.header);
-  const out: ReceiptLine[] = [];
-  if (title) out.push({ text: title, align: "center", bold: true, big: true });
-  out.push({ text: "KWITANTIE", align: "center", bold: true }, { type: "divider" }, ...rows, { type: "divider" });
-  out.push({ text: fieldText(r.footer) || "Bedankt voor uw betaling", align: "center" });
-  return out;
+  return !!(pick(r, F.kwitantie) || pick(r, F.naam) || pick(r, F.bedrag));
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Simple 58mm receipt HTML from lines/fields (fallback only). */
-function fieldsHtml(p: ReceiptPayload): string {
-  const lines = Array.isArray(p.lines) ? p.lines : fieldLines(p);
-  if (p.text) lines.unshift({ text: p.text });
-  const body = lines
-    .map((l) =>
-      l.type === "divider"
-        ? `<hr/>`
-        : `<div style="text-align:${l.align ?? "left"};font-size:${l.big ? 16 : 12}px;font-weight:${l.bold ? 700 : 400};white-space:pre-wrap">${esc(l.text ?? "")}</div>`,
-    )
-    .join("");
-  return `<html><head><meta charset="utf-8"><style>
-body { font-family: monospace; margin: 0; padding: 2mm; box-sizing: border-box; }
-hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }
-</style></head><body>${body}</body></html>`;
+/**
+ * The 26-line kiosk receipt: plain text lines, font size 8pt, left aligned,
+ * pure black. Rendered at paper width and printed via the system dialog.
+ */
+export function receiptHtml(p: ReceiptPayload): string {
+  const r = p as unknown as Record<string, unknown>;
+  const v = (k: keyof typeof F) => esc(pick(r, F[k]) || "-");
+  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
+  const dash = '<div class="dash"></div>';
+  const c = (t: string, cls = "") => `<div class="c ${cls}">${t}</div>`;
+  const l = (t: string) => `<div class="l">${t}</div>`;
+  const lr = (label: string, value: string, cls = "") =>
+    `<div class="lr ${cls}"><span>${label}</span><span class="v">${value}</span></div>`;
+  const nr = v("kwitantie");
+  const body = [
+    c(v("bedrijfsnaam"), "b"), // 1
+    c(v("adres")), // 2
+    c(`TEL: ${v("telefoon")}`), // 3
+    dash, // 4
+    c("KWITANTIE"), // 5
+    dash, // 6
+    lr("NR.", nr), // 7
+    lr("DATUM", v("datum")), // 8
+    dash, // 9
+    l("HUURDER:"), // 10
+    l(v("naam")), // 11
+    l(esc(unit)), // 12
+    dash, // 13
+    l("OMSCHRIJVING:"), // 14
+    l(v("omschrijving")), // 15
+    dash, // 16
+    lr("BETAALD", v("bedrag"), "big"), // 17
+    lr("BETAALWIJZE", v("methode")), // 18
+    dash, // 19
+    lr("Nog openstaand:", v("openstaand")), // 20
+    dash, // 21
+    l("OPMERKING:"), // 22
+    l(v("opmerking")), // 23
+    dash, // 24
+    c("Bedankt voor uw betaling"), // 25
+    c(`- ${nr} -`), // 26
+  ].join("\n");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; background: #fff; }
+body { padding: 1.5mm 1.5mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 8pt; line-height: 1.3; text-align: left; }
+div { white-space: pre-wrap; word-break: break-word; }
+.c { text-align: center; }
+.b { font-weight: 700; }
+.dash { border-top: 1px dashed #000; margin: 3px 0; height: 0; }
+.lr { display: flex; justify-content: space-between; gap: 6px; }
+.lr .v { text-align: right; }
+.big .v { font-size: 13pt; font-weight: 700; }
+</style></head><body>
+${body}
+</body></html>`;
 }
 
 /**
@@ -241,7 +260,6 @@ function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
 export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
-const WAIT_FOR_HTML_MS = 9000; // web auto-print fires ~3s after PRINT_RECEIPT
 let lastPrint = 0;
 let dialogOpen = false;
 
@@ -282,22 +300,20 @@ export async function printReady(msg: { html: string; widthPx: number; heightPx:
 
 /**
  * Entry point for every PRINT_RECEIPT message.
- * - url (real kiosk receipt) or html → render + measure in the WebView → printReady.
- * - fields only → wait for the real receipt; otherwise print a simple one.
+ * - fields (kwitantie, naam, bedrag, ...) → 26-line receipt.
+ * - otherwise url / html → render that.
+ * Both are rendered + measured in the WebView → printReady (system dialog).
  */
 export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | null> {
   const rec = p as unknown as Record<string, unknown>;
   const paper = paperOf(rec);
   const url = urlOf(rec);
-  if (url || p.html) {
+  if (hasFields(p)) {
+    status("Bon wordt opgemaakt...");
+    renderInWeb({ html: receiptHtml(p), paper });
+  } else if (url || p.html) {
     status("Bon wordt opgemaakt...");
     renderInWeb(url ? { url, paper } : { html: p.html, paper });
-    return null;
   }
-  const now = Date.now();
-  status("Betaling ontvangen, bon wordt opgehaald...");
-  await new Promise((r) => setTimeout(r, WAIT_FOR_HTML_MS));
-  if (lastPrint >= now - 1000) return null;
-  renderInWeb({ html: fieldsHtml(p), paper });
   return null;
 }

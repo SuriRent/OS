@@ -2,6 +2,9 @@ import * as Print from "expo-print";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
+import { buildEscPos } from "./escpos";
+import { getBtPrinter } from "./settings";
+
 /**
  * Receipt printing for the SuriRent kiosk via the KTP Print SDK
  * (local native module modules/ktp-printer, KTPsdk.aar).
@@ -38,7 +41,12 @@ export type ReceiptPayload = {
   lines?: ReceiptLine[];
   text?: string;
   feed?: number;
+  printer?: string;
+  paper?: string;
 };
+
+export type PrinterKind = "ktp" | "sunmi" | "bluetooth";
+export type Paper = "58mm" | "80mm";
 
 type KtpLine = { text: string; size: number; bold: boolean; align: Align };
 
@@ -50,6 +58,15 @@ type KtpNative = {
   bindServer(): Promise<boolean>;
   getPrinterState(): Promise<number>;
   printReceipt(lines: KtpLine[], gray: number, baseFont: number): Promise<boolean>;
+  getPairedPrinters(): Promise<{ name: string; address: string }[]>;
+  btPrint(address: string, base64: string): Promise<boolean>;
+};
+
+type SunmiNative = {
+  initPrinter(): Promise<boolean>;
+  printTextWithSize(text: string, size: number): Promise<void>;
+  lineWrap(lines: number): Promise<void>;
+  cutPaper(): Promise<void>;
 };
 
 // null in Expo Go, on web and on builds without the module.
@@ -58,9 +75,44 @@ const ktp =
     ? requireOptionalNativeModule<KtpNative>("KtpPrinter")
     : null;
 
+export const ktpModule = ktp;
+
+const sunmi =
+  Platform.OS === "android"
+    ? requireOptionalNativeModule<SunmiNative>("SunmiPrinter")
+    : null;
+
 const PRINTER_GRAY = 300;
-// Characters per line on 58mm paper per font (used for 2-column rows).
-const COLS: Record<Font, number> = { small: 42, normal: 32, large: 24, xlarge: 16 };
+
+// Characters per line per printer, paper and font (used for padding/columns).
+const COLS: Record<PrinterKind | "dialog", Record<Paper, Record<Font, number>>> = {
+  ktp: { "58mm": { small: 42, normal: 32, large: 24, xlarge: 16 }, "80mm": { small: 64, normal: 48, large: 36, xlarge: 24 } },
+  sunmi: { "58mm": { small: 38, normal: 32, large: 24, xlarge: 19 }, "80mm": { small: 56, normal: 48, large: 36, xlarge: 28 } },
+  bluetooth: { "58mm": { small: 32, normal: 32, large: 32, xlarge: 16 }, "80mm": { small: 48, normal: 48, large: 48, xlarge: 24 } },
+  dialog: { "58mm": { small: 42, normal: 32, large: 24, xlarge: 16 }, "80mm": { small: 64, normal: 48, large: 36, xlarge: 24 } },
+};
+const SUNMI_SIZE: Record<Font, number> = { small: 20, normal: 24, large: 32, xlarge: 40 };
+const ESC_SCALE: Record<Font, 0 | 1 | 2> = { small: 0, normal: 0, large: 1, xlarge: 2 };
+
+/** printer: "ktp" | "sunmi" | "bluetooth" (also printerType, printer_type, ...). */
+function printerOf(p: Record<string, unknown>): PrinterKind | null {
+  const v = String(p.printer ?? p.printerType ?? p.printer_type ?? p.printerKind ?? "").toLowerCase();
+  if (v.includes("ktp")) return "ktp";
+  if (v.includes("sunmi")) return "sunmi";
+  if (v.includes("blue") || v === "bt" || v.includes("escpos") || v.includes("esc/pos")) return "bluetooth";
+  return null;
+}
+
+/** paper: "58mm" | "80mm" (also paperSize, paper_size, 58, 80). */
+function paperOf(p: Record<string, unknown>): Paper | null {
+  const v = String(p.paper ?? p.paperSize ?? p.paper_size ?? p.paperWidth ?? p.paper_width ?? "");
+  if (v.includes("80")) return "80mm";
+  if (v.includes("58")) return "58mm";
+  return null;
+}
+
+// Last printer/paper sent by the web app; also used for receipts from the print hook.
+let prefs: { printer: PrinterKind | null; paper: Paper } = { printer: null, paper: "58mm" };
 const AMOUNT_RE = /(SRD|USD|EUR|US\$|€|\$)\s?-?[\d.,]+\d/i;
 
 // Decode JSON (also double-encoded strings) without throwing.
@@ -92,6 +144,13 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
     .map(decode)
     .find((n) => n && typeof n === "object") as Record<string, unknown> | undefined;
   const payload = { ...msg, ...(nested ?? {}), type: "PRINT_RECEIPT" } as ReceiptPayload;
+  const rec = payload as unknown as Record<string, unknown>;
+  const printer = printerOf(rec);
+  const paper = paperOf(rec);
+  if (printer || paper) {
+    prefs = { printer: printer ?? prefs.printer, paper: paper ?? prefs.paper };
+    console.log("[Kiosk] Printer/papier:", JSON.stringify(prefs));
+  }
   console.log("[Kiosk] PRINT_RECEIPT payload:", JSON.stringify(payload).slice(0, 2000));
   return payload;
 }
@@ -107,6 +166,7 @@ const FIELDS: { label: string; keys: string[] }[] = [
 ];
 const KNOWN_KEYS = new Set([
   "type", "action", "data", "payload", "receipt", "lines", "text", "image", "qr", "barcode", "cut", "feed", "source",
+  "printer", "printerType", "printer_type", "printerKind", "paper", "paperSize", "paper_size", "paperWidth", "paper_width",
   "paymentId", "payment_id", "paymentID", "id",
   "title", "company", "companyName", "company_name", "header", "footer", "currency", "description", "omschrijving",
   ...FIELDS.flatMap((f) => f.keys),
@@ -175,10 +235,12 @@ function fontOf(l: ReceiptLine, basePx: number): Font {
 }
 
 /** Build the final text lines: company name + amounts larger, rest normal. */
-function toPrintLines(lines: ReceiptLine[]): { text: string; font: Font; bold: boolean; align: Align }[] {
+type PrintLine = { text: string; font: Font; bold: boolean; align: Align };
+
+function toPrintLines(lines: ReceiptLine[], COLS: Record<Font, number>): PrintLine[] {
   const pxs = lines.map((l) => l.px).filter((v): v is number => !!v).sort((a, b) => a - b);
   const basePx = pxs.length ? pxs[Math.floor(pxs.length / 2)] : 10;
-  const out: { text: string; font: Font; bold: boolean; align: Align }[] = [];
+  const out: PrintLine[] = [];
   let first = true;
   for (const l of lines) {
     const kind = l.type ?? "text";
@@ -358,7 +420,7 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   return printReceipt(p);
 }
 
-export type PrintResult = { ok: boolean; method: "ktp" | "dialog"; error?: string };
+export type PrintResult = { ok: boolean; method: PrinterKind | "dialog"; error?: string };
 
 let bound: Promise<boolean> | null = null;
 function bindKtp(): Promise<boolean> {
@@ -382,51 +444,107 @@ bindKtp();
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const HTML_PX: Record<Font, number> = { small: 10, normal: 12, large: 16, xlarge: 22 };
 
-function toHtml(lines: ReturnType<typeof toPrintLines>): string {
+function toHtml(lines: PrintLine[], paper: Paper): string {
   const body = lines
     .map((l) => `<div style="text-align:${l.align};font-size:${HTML_PX[l.font]}px;font-weight:${l.bold ? 700 : 400};white-space:pre">${esc(l.text)}</div>`)
     .join("");
-  return `<html><body style="font-family:monospace;width:58mm;margin:0 auto">${body}</body></html>`;
+  return `<html><body style="font-family:monospace;width:${paper};margin:0 auto">${body}</body></html>`;
 }
 
+// Space-pad centered/right text (Sunmi API has no alignment).
+function padAlign(text: string, align: Align, cols: number) {
+  const free = cols - text.length;
+  if (align === "left" || free <= 0) return text;
+  return " ".repeat(align === "center" ? Math.floor(free / 2) : free) + text;
+}
+
+let sunmiReady: Promise<boolean> | null = null;
+function initSunmi(): Promise<boolean> {
+  if (!sunmi) return Promise.resolve(false);
+  if (!sunmiReady) {
+    sunmiReady = withTimeout(sunmi.initPrinter().then(Boolean), 4000, "Sunmi init").catch(() => false);
+    sunmiReady.then((ok) => {
+      if (!ok) sunmiReady = null;
+    });
+  }
+  return sunmiReady;
+}
+
+/** Print with one method. Returns "" on success, otherwise the error text. */
+async function printWith(kind: PrinterKind, p: ReceiptPayload, paper: Paper): Promise<string> {
+  const lines = toPrintLines(normalizeLines(p), COLS[kind][paper]);
+  if (!lines.some((l) => l.text.trim())) return "Bon is leeg";
+  const feed = p.feed ?? 3;
+  try {
+    if (kind === "ktp") {
+      if (!ktp) return "KTP-printermodule ontbreekt in deze app-build";
+      if (!(await bindKtp())) return "KTP printserver niet gevonden (bindServer mislukt)";
+      const size: Record<Font, number> = { small: ktp.FONT_SMALL, normal: ktp.FONT_NORMAL, large: ktp.FONT_LARGE, xlarge: ktp.FONT_XLARGE };
+      for (let i = 0; i < feed; i++) lines.push({ text: " ", font: "normal", bold: false, align: "left" });
+      const items: KtpLine[] = lines.map((l) => ({ text: l.text, size: size[l.font], bold: l.bold, align: l.align }));
+      try {
+        await withTimeout(ktp.printReceipt(items, PRINTER_GRAY, ktp.FONT_NORMAL), 30000, "printText");
+      } catch (e) {
+        bound = null;
+        throw e;
+      }
+      return "";
+    }
+    if (kind === "sunmi") {
+      if (!sunmi) return "Sunmi-printer niet aanwezig in deze app-build";
+      if (!(await initSunmi())) return "Sunmi-printer niet gevonden";
+      const cols = COLS.sunmi[paper];
+      for (const l of lines) {
+        await sunmi.printTextWithSize(padAlign(l.text, l.align, cols[l.font]) + "\n", SUNMI_SIZE[l.font]);
+      }
+      await sunmi.lineWrap(feed);
+      await sunmi.cutPaper().catch(() => {});
+      return "";
+    }
+    // Bluetooth ESC/POS
+    if (!ktp) return "Bluetooth-printmodule ontbreekt in deze app-build";
+    const bt = await getBtPrinter();
+    if (!bt) return "Geen Bluetooth-printer gekozen (Beheermodus → Bluetooth-printer)";
+    const data = buildEscPos(lines.map((l) => ({ text: l.text, align: l.align, bold: l.bold, scale: ESC_SCALE[l.font] })));
+    await withTimeout(ktp.btPrint(bt.address, data), 20000, "Bluetooth-printer");
+    return "";
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+const LABEL: Record<PrinterKind, string> = { ktp: "KTP", sunmi: "Sunmi", bluetooth: "Bluetooth" };
+
 export async function printReceipt(p: ReceiptPayload): Promise<PrintResult> {
-  const lines = toPrintLines(normalizeLines(p));
-  for (let i = 0; i < (p.feed ?? 3); i++) lines.push({ text: " ", font: "normal", bold: false, align: "left" });
-  if (!lines.some((l) => l.text.trim())) {
-    status("Bon is leeg, niets te printen", "error");
-    return { ok: false, method: "ktp", error: "empty" };
+  const rec = p as unknown as Record<string, unknown>;
+  const chosen = printerOf(rec) ?? prefs.printer;
+  const paper = paperOf(rec) ?? prefs.paper;
+
+  // Chosen printer, or automatic: KTP → Sunmi → Bluetooth.
+  const order: PrinterKind[] = chosen ? [chosen] : ["ktp", "sunmi", "bluetooth"];
+  const errors: string[] = [];
+  for (const kind of order) {
+    if (!chosen && kind === "ktp" && !ktp) continue;
+    if (!chosen && kind === "sunmi" && !sunmi) continue;
+    if (!chosen && kind === "bluetooth" && !(await getBtPrinter())) continue;
+    status(`Printen via ${LABEL[kind]} (${paper})...`);
+    const err = await printWith(kind, p, paper);
+    if (!err) {
+      status(`Bon geprint (${LABEL[kind]}, ${paper})`, "ok");
+      return { ok: true, method: kind };
+    }
+    console.warn(`[Kiosk] ${LABEL[kind]} printfout:`, err);
+    errors.push(`${LABEL[kind]}: ${err}`);
   }
 
-  let ktpError = "";
-  if (!ktp) {
-    ktpError = "KTP-printermodule ontbreekt in deze app-build";
-  } else if (!(await bindKtp())) {
-    ktpError = "KTP printserver niet gevonden (bindServer mislukt)";
-  } else {
-    const size: Record<Font, number> = {
-      small: ktp.FONT_SMALL,
-      normal: ktp.FONT_NORMAL,
-      large: ktp.FONT_LARGE,
-      xlarge: ktp.FONT_XLARGE,
-    };
-    const items: KtpLine[] = lines.map((l) => ({ text: l.text, size: size[l.font], bold: l.bold, align: l.align }));
-    try {
-      await withTimeout(ktp.printReceipt(items, PRINTER_GRAY, ktp.FONT_NORMAL), 30000, "printText");
-      status("Bon geprint", "ok");
-      return { ok: true, method: "ktp" };
-    } catch (e) {
-      bound = null;
-      ktpError = e instanceof Error ? e.message : String(e);
-    }
-  }
-  console.warn("[Kiosk] KTP printfout:", ktpError);
-  status(`Printfout: ${ktpError}. Printvenster wordt geopend...`, "error");
+  const error = errors.join(" | ") || "Geen printer gevonden";
+  status(`Printfout: ${error}. Printvenster wordt geopend...`, "error");
   // Never leave the user without a receipt: fall back to the Android print dialog.
   try {
-    await Print.printAsync({ html: toHtml(lines) });
-    return { ok: true, method: "dialog", error: ktpError };
+    await Print.printAsync({ html: toHtml(toPrintLines(normalizeLines(p), COLS.dialog[paper]), paper) });
+    return { ok: true, method: "dialog", error };
   } catch (e) {
     status(`Printvenster mislukt: ${String(e)}`, "error");
-    return { ok: false, method: "dialog", error: `${ktpError}; ${String(e)}` };
+    return { ok: false, method: "dialog", error: `${error}; ${String(e)}` };
   }
 }

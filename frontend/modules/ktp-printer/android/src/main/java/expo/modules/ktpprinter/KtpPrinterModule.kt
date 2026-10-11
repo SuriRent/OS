@@ -1,5 +1,8 @@
 package expo.modules.ktpprinter
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,7 +11,10 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
+import java.io.IOException
+import java.util.UUID
 import com.kp.ktsdkservice.data.AidlErrorCode
 import com.kp.ktsdkservice.data.PrinterConstant
 import com.kp.ktsdkservice.printer.AidlPrinter
@@ -59,6 +65,56 @@ class KtpPrinterModule : Module() {
     }
 
     OnDestroy { unbind() }
+
+    // ---- Bluetooth ESC/POS ----
+    AsyncFunction("getPairedPrinters") { ->
+      val adapter = bluetoothAdapter() ?: throw IllegalStateException("Geen Bluetooth op dit apparaat")
+      if (!adapter.isEnabled) throw IllegalStateException("Bluetooth staat uit")
+      try {
+        adapter.bondedDevices.map { mapOf("name" to (it.name ?: it.address), "address" to it.address) }
+      } catch (e: SecurityException) {
+        throw IllegalStateException("Geen toestemming voor Bluetooth (Apparaten in de buurt)")
+      }
+    }
+
+    AsyncFunction("btPrint") { address: String, base64: String ->
+      btPrint(address, Base64.decode(base64, Base64.DEFAULT))
+      true
+    }
+  }
+
+  private fun bluetoothAdapter(): BluetoothAdapter? =
+    (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+
+  private fun btPrint(address: String, bytes: ByteArray) {
+    val adapter = bluetoothAdapter() ?: throw IllegalStateException("Geen Bluetooth op dit apparaat")
+    if (!adapter.isEnabled) throw IllegalStateException("Bluetooth staat uit")
+    val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    try {
+      val device = adapter.getRemoteDevice(address)
+      try { adapter.cancelDiscovery() } catch (e: SecurityException) { Log.w(TAG, "cancelDiscovery: ${e.message}") }
+      var socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(spp)
+      try {
+        socket.connect()
+      } catch (e: IOException) {
+        Log.w(TAG, "BT secure connect failed, trying insecure", e)
+        try { socket.close() } catch (c: IOException) { Log.w(TAG, "close: ${c.message}") }
+        socket = device.createInsecureRfcommSocketToServiceRecord(spp)
+        socket.connect()
+      }
+      socket.use {
+        it.outputStream.write(bytes)
+        it.outputStream.flush()
+        Thread.sleep(600) // let the printer drain its buffer before closing
+      }
+      Log.i(TAG, "BT print ok: ${bytes.size} bytes naar $address")
+    } catch (e: SecurityException) {
+      Log.e(TAG, "BT permission", e)
+      throw IllegalStateException("Geen toestemming voor Bluetooth (Apparaten in de buurt)")
+    } catch (e: IOException) {
+      Log.e(TAG, "BT print failed", e)
+      throw IllegalStateException("Bluetooth-printer niet bereikbaar: ${e.message}")
+    }
   }
 
   // ---- Binding -------------------------------------------------------------

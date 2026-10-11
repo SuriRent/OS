@@ -1,0 +1,43 @@
+{
+  "summary": "Frontend-only validation of the new multi-printer feature (KTP / Sunmi / Bluetooth ESC/POS) with per-paper (58mm/80mm) column widths. All 15 node unit tests PASS and the web preview smoke test PASS. (1) Rebuilt node harness in /tmp/ptest: TS-compiled /app/frontend/src/printer/{receipt,escpos,settings}.ts with stubs for expo-print, expo-modules-core (per-name requireOptionalNativeModule returning KtpPrinter {FONT_*,bindServer,printReceipt,getPairedPrinters,btPrint} and SunmiPrinter {initPrinter,printTextWithSize,lineWrap,cutPaper}), react-native (Platform.OS='android') and @react-native-async-storage/async-storage (in-memory). (2) Printer routing verified: printer:'sunmi' -> only Sunmi (KTP never called, printTextWithSize invoked, no expo-print fallback); printer:'bluetooth' + saved BT -> ktp.btPrint(addr, base64) called, decoded bytes start with ESC@ 0x1b 0x40; printer:'bluetooth' without saved printer -> error toast 'Printfout: Bluetooth: Geen Bluetooth-printer gekozen (Beheermodus → Bluetooth-printer). Printvenster wordt geopend...' AND expo-print.printAsync called exactly once; printer:'ktp' -> ktp.printReceipt called with gray=300 and FONT_NORMAL. Variants printerType:'Sunmi' + paperSize:'80' route correctly. (3) Auto order verified: ktp bind true -> KTP; ktp bind false -> Sunmi; ktp bind false + no sunmi + BT saved -> Bluetooth; nothing -> dialog (printAsync fired). (4) Paper width verified: KTP 80mm divider = 48 '-' and 2-col row 'LABEL\tVAL' padded to exactly 48 chars; 58mm divider = 32 '-'. Sunmi 80mm normal divider = 48 '-'. (5) Pref remembering verified: a first PRINT_RECEIPT with printer='sunmi'+paper='80mm' sets prefs; a following hook-style message {type:'PRINT_RECEIPT', data:{paymentId, lines:[{type:'divider'}]}} without printer/paper is routed via Sunmi 80mm (48-dash divider printed). (6) ESC/POS encoder verified: base64 decodes to bytes starting with ESC @ (0x1b 0x40), code page init ESC t 16, contains ESC a 1 (centered) for the first line, contains GS ! 0x11 (double-W+H) for the xlarge company name, contains ESC d (feed), ends with GS V 1 (0x1d 0x56 0x01 partial cut). (7) Settings round-trip (save -> get -> null) via AsyncStorage stub works. (8) Web preview smoke on 390x844: kiosk-root + admin-tap-zone present, 5x tap -> admin-pin-modal, PIN 1234 -> kiosk-unlocked-bar with bt-printer-button; tapping it opens bt-printer-picker which on web shows 'Bluetooth-printen werkt alleen in de geïnstalleerde APK.' as spec'd, and bt-close closes it without crash. No page errors, no React Native red screen.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_8.json",
+    "/tmp/ptest/runner.js",
+    "/tmp/ptest/src/printer/receipt.ts",
+    "/tmp/ptest/src/printer/escpos.ts",
+    "/tmp/ptest/src/printer/settings.ts",
+    "/tmp/ptest/stubs/expo-print.ts",
+    "/tmp/ptest/stubs/expo-modules-core.ts",
+    "/tmp/ptest/stubs/react-native.ts",
+    "/tmp/ptest/stubs/async-storage.ts",
+    "/tmp/ptest/tsconfig.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "receipt.ts printerOf() correctly accepts 'ktp'/'sunmi'/'bluetooth' plus aliases 'bt', 'escpos', 'esc/pos' and variants printerType/printer_type/printerKind.",
+    "receipt.ts paperOf() accepts '58'/'80' bare numerics plus paperSize/paper_size/paperWidth/paper_width.",
+    "receipt.ts prefs are a module-level singleton updated inside parseReceiptMessage(); a hook-style PRINT_RECEIPT without printer/paper correctly inherits the last-seen prefs - confirmed in test 13.",
+    "receipt.ts COLS table is well-structured: KTP 58mm normal=32 / 80mm normal=48; Sunmi 58mm normal=32 / 80mm normal=48; Bluetooth 58mm=32 / 80mm=48; dialog mirrors KTP. All match the 58/80 spec.",
+    "receipt.ts auto-order branch (lines 525-529) correctly skips kinds when the native module is absent OR, for bluetooth, when no saved BT printer exists - avoids pointless failed attempts.",
+    "receipt.ts printWith('bluetooth') guards 'Geen Bluetooth-printer gekozen' before calling btPrint; the error path falls through to expo-print.printAsync in printReceipt() guaranteeing a fallback.",
+    "escpos.ts buildEscPos() correctly resets alignment/bold/size state at the end before the feed+cut sequence - this prevents the next job on the same printer from inheriting stale ESC state.",
+    "escpos.ts uses CP1252 (ESC t 16) which matches the SuriRent receipt locale (NL/€/ë).",
+    "BluetoothPrinterPicker.tsx: shows the APK-only error on web (ktpModule===null) and the Android 12+ runtime permission flow for BLUETOOTH_CONNECT - sensible UX. Uses testIDs on all interactive elements.",
+    "app/index.tsx: BT picker is only reachable from the unlocked admin bar (behind the 5-tap + PIN wall) - correct scoping.",
+    "Minor: handleReceipt() uses a 15s DEDUPE and 9s WAIT_FOR_ID - these constants are only reset on module reload, so tests must freshRequire the module (handled by harness)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% - 15/15 unit tests + web preview smoke (kiosk-root, admin-tap-zone, 5-tap PIN unlock, bt-printer-button, bt-printer-picker open+close)"},
+  "seed_data_creation": "None in app DB. Test harness recreated at /tmp/ptest/ (prior /tmp/receipt_test was lost between iterations). Reusable: `cd /tmp/ptest && /app/frontend/node_modules/.bin/tsc && sed -i 's|require(\"expo-print\")|require(\"../../stubs/expo-print\")|g; s|require(\"expo-modules-core\")|require(\"../../stubs/expo-modules-core\")|g; s|require(\"react-native\")|require(\"../../stubs/react-native\")|g; s|require(\"@react-native-async-storage/async-storage\")|require(\"../../stubs/async-storage\")|g' dist/src/printer/*.js && node runner.js`",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Native printing (ktp.printReceipt / sunmi.printTextWithSize / ktp.btPrint) can only be fully validated on a real Android device with the APK installed - web preview cannot exercise the native modules. This iteration validated the full pure-JS layer. Reusable node harness lives at /tmp/ptest with runner.js and TS stubs. Public URL = EXPO_PUBLIC_BACKEND_URL=https://kiosk-launcher-5.preview.emergentagent.com. Admin PIN default = 1234 (from DEFAULT_PIN in app/index.tsx). The Bluetooth picker on web correctly shows the APK-only message because requireOptionalNativeModule('KtpPrinter') returns null on non-Android. On-device verification still required for: KTP AIDL print loop, Sunmi print IPC, Bluetooth socket write to a real ESC/POS printer, and the Android system print dialog fallback.",
+  "rca_of_issue": "Not applicable - this is a feature-addition verification (printer routing by type + paper-size-aware formatting + remembered admin BT printer). All 15 unit scenarios + web smoke test pass; no code changes were needed."
+}

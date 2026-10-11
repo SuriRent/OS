@@ -24,6 +24,7 @@ import {
   parseReceiptMessage,
   setPrintStatusListener,
 } from "@/src/printer/receipt";
+import BluetoothPrinterPicker from "@/src/components/BluetoothPrinterPicker";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -56,6 +57,7 @@ export default function KioskScreen() {
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [btPickerVisible, setBtPickerVisible] = useState(false);
 
   // Fade the splash out as soon as the page is mostly rendered, so a slow
   // remote site never leaves the user staring at a spinner.
@@ -255,6 +257,13 @@ export default function KioskScreen() {
         <View style={[styles.unlockedBar, { bottom: insets.bottom + 16 }]} testID="kiosk-unlocked-bar">
           <Text style={styles.unlockedText}>Beheermodus – kiosk ontgrendeld</Text>
           <Pressable
+            testID="bt-printer-button"
+            onPress={() => setBtPickerVisible(true)}
+            style={styles.btButton}
+          >
+            <Text style={styles.btButtonText}>Bluetooth-printer</Text>
+          </Pressable>
+          <Pressable
             testID="resume-kiosk-button"
             onPress={resumeKiosk}
             style={styles.resumeButton}
@@ -262,6 +271,10 @@ export default function KioskScreen() {
             <Text style={styles.resumeButtonText}>Kiosk hervatten</Text>
           </Pressable>
         </View>
+      )}
+
+      {btPickerVisible && (
+        <BluetoothPrinterPicker onClose={() => setBtPickerVisible(false)} bottomInset={insets.bottom} />
       )}
 
       {/* PIN entry sheet. */}
@@ -389,6 +402,20 @@ const useStyles = makeStyles((colors) => ({
   printToastText: {
     color: colors.onSurfaceInverse,
     fontSize: 15,
+    fontWeight: "600",
+  },
+  btButton: {
+    backgroundColor: colors.surfaceTertiary,
+    borderRadius: 10,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    marginHorizontal: 8,
+  },
+  btButtonText: {
+    color: colors.onSurfaceTertiary,
+    fontSize: 14,
     fontWeight: "600",
   },
   unlockedBar: {

@@ -5,11 +5,18 @@
 <title>Kwitantie {{ receipt_number }} - {{ company_name }}</title>
 <!--
   SuriRent 58mm thermische bon (zwart-wit) voor print.html?format=thermal
-  Werkt met de browserprinter én de Sunmi V3 (APK rendert dit naar 384 dots).
+  Geprint via window.print() (browser) en via het Android-printvenster (APK).
   Placeholders in Jinja2-stijl (dubbele accolades en if-blokken) - pas aan aan je eigen template-engine.
 -->
 <style>
   @page { size: 58mm auto; margin: 0; }
+  @media print {
+    html, body { width: 58mm; }
+    body { padding: 1.5mm 1.5mm 3mm; }
+    .no-print { display: none !important; }
+    .bar, table.amt th, .zigzag { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    table, tr, .sign { page-break-inside: avoid; break-inside: avoid; }
+  }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   html, body { margin: 0; padding: 0; background: #fff; color: #000; }
   body { width: 58mm; padding: 2.5mm 2mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 9.5px; line-height: 1.35; }

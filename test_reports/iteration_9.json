@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend-only verification of the KTP/Sunmi/Bluetooth-removal + window.print() refactor. All 4 request areas PASS. (1) Code removal verified by grep across app/, src/, plugins/, app.json, package.json — zero hits for ktp|ktsdkservice|sunmi|bluetooth|escpos|btprinter|btPrint; /app/frontend/modules dir does not exist; sunmi-printer-expo not in package.json. plugins/withKioskLauncher.js has no printer refs. (2) Web preview smoke on 390x844: kiosk-root present, admin-tap-zone present, 5 rapid taps opened admin-pin-modal, PIN 1234 unlocked -> kiosk-unlocked-bar rendered with NO bt-printer-button and NO bt-printer-picker (DOM queries returned null); resume-kiosk-button present and tappable; no RN red screen; body text contains no 'KTP'/'Sunmi'/'Bluetooth'/'ESC/POS'/'escpos'. (3) Node unit tests for /app/frontend/src/printer/receipt.ts via /tmp/ptest (TS-compiled, with stub for expo-print.printAsync capturing html): 19/19 PASS — handleReceipt({html}) opens dialog once with that html; second html within 15 s dedupes (returns null, printAsync called only once); fields-only payload {type:'PRINT_RECEIPT', naam, appartement, bedrag, methode, datum, kwitantie} waits ~9 s (measured ~9.0 s) then printAsync with html containing all six field values; if an html PRINT_RECEIPT arrives ~500 ms into the 9 s wait, the fields-only promise resolves to null and only the html printAsync is invoked. (4) PRINT_HOOK_JS inside a real page (page.route stubs /api/payments/test1/print.html*, window.ReactNativeWebView.postMessage stubbed via init script): XHR.open('GET','/api/payments/test1/print.html?preview=1') -> hook fetches without preview and posts PRINT_RECEIPT with source='print-html', data.paymentId='test1', data.html containing the sample body + '<base href=\"...\">' injected into <head>; window.print() posts PRINT_RECEIPT with source='window.print', data.html = '<!DOCTYPE html>' + current document.documentElement.outerHTML with '<base href=' injected. No red screen, no page errors, no console errors beyond the standard React DevTools notice.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/test_reports/iteration_9.json",
+    "/tmp/ptest/runner.js",
+    "/tmp/ptest/src/printer/receipt.ts",
+    "/tmp/ptest/stubs/expo-print.ts",
+    "/tmp/ptest/tsconfig.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "receipt.ts (226 LOC) is well-structured and now printer-agnostic: openDialog() is the single sink and always calls expo-print.printAsync({ html }), matching the spec 'open systeem print venster zodat de gebruiker zelf een printer kan kiezen'.",
+    "DEDUPE_MS=15000 and WAIT_FOR_HTML_MS=9000 are tuned to the web app's auto-print timing (hook posts html ~3 s after the fields message); lastHtmlPrint check at line 223 (now - 1000) correctly skips the fields fallback if any html printed during the wait.",
+    "PRINT_HOOK_JS replaces window.print() and intercepts /payments/{id}/print.html via both XMLHttpRequest.prototype.open and fetch — covers all realistic ways the web app might ask for a receipt.",
+    "withBase() injects '<base href>' so the receipt html rendered inside the Android print dialog resolves its own relative assets back to the kiosk origin.",
+    "app/index.tsx (507 LOC) cleanly removed the admin BT button and BluetoothPrinterPicker import; unlocked bar now only has resume-kiosk-button (confirmed via DOM query).",
+    "app.json has no sunmi-printer-expo plugin, no deprecated expo-av/expo-barcode-scanner/expo-background-fetch — nothing to flag.",
+    "Minor non-blocker: PRINT_HOOK_JS re-runs via injectedJavaScript on every onLoad, but the window.__kioskPrintHook guard (line 140) correctly makes it idempotent."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only run)", "frontend": "100% — 19/19 receipt.ts node tests + 2/2 PRINT_HOOK_JS browser tests + full admin flow smoke (kiosk-root, admin-tap-zone, 5-tap, admin-pin-modal, PIN 1234, kiosk-unlocked-bar sans bt-printer-button, resume-kiosk-button)"},
+  "seed_data_creation": "None in any DB. Reusable node harness recreated at /tmp/ptest/: cd /tmp/ptest && /app/frontend/node_modules/.bin/tsc && node runner.js",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Printing on the actual Android APK (ktp-free, sunmi-free, bluetooth-free) can only be exercised on a real device: pressing a print button in the SuriRent web app should (a) make the WebView post PRINT_RECEIPT with the full receipt html, and (b) call expo-print.printAsync which opens the Android system print dialog so the operator picks the printer. The pure-JS layer (parseReceiptMessage, handleReceipt, PRINT_HOOK_JS) is fully covered here. EXPO_PUBLIC_BACKEND_URL=https://kiosk-launcher-5.preview.emergentagent.com. Admin PIN default = 1234 (DEFAULT_PIN in app/index.tsx). Pre-existing tsc errors in src/theme.ts are unrelated to this change and did not block the receipt.ts tests (compiled in isolation).",
+  "rca_of_issue": "Not applicable — refactor verification. Removal of KTP/Sunmi/BT code was complete; new behaviour (always open system print dialog via expo-print) works end-to-end at the JS layer."
+}

@@ -181,6 +181,10 @@ export default function KioskScreen() {
         ref={webRef}
         testID="kiosk-webview"
         source={{ uri: KIOSK_URL }}
+        // Never cache: always load the newest version of the web app
+        // (Android WebSettings.LOAD_NO_CACHE).
+        cacheEnabled={false}
+        cacheMode="LOAD_NO_CACHE"
         style={styles.webview}
         originWhitelist={["*"]}
         javaScriptEnabled

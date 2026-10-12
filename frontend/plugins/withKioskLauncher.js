@@ -28,19 +28,24 @@ function withPrintWebViewSettings(config) {
         const file = path.join(pkgDir, "android/src/main/java/expo/modules/print/PrintPDFRenderTask.kt");
         const src = fs.readFileSync(file, "utf8");
         const anchor = 'settings.defaultTextEncodingName = "UTF-8"';
-        if (!src.includes("KIOSK_PRINT_SETTINGS") && src.includes(anchor)) {
-          fs.writeFileSync(
-            file,
-            src.replace(
-              anchor,
-              `${anchor}
-    // KIOSK_PRINT_SETTINGS
+        const block = `
+    // KIOSK_PRINT_SETTINGS_V2
     settings.useWideViewPort = false
     settings.loadWithOverviewMode = false
-    webView.setInitialScale(100)`,
-            ),
+    settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+    webView.setInitialScale(100)
+    // KIOSK_PRINT_SETTINGS_END`;
+        // Drop an older patch version (if any) before applying the current one.
+        const clean = src
+          .replace(/\n {4}\/\/ KIOSK_PRINT_SETTINGS_V2[\s\S]*?\/\/ KIOSK_PRINT_SETTINGS_END/, "")
+          .replace(
+            /\n {4}\/\/ KIOSK_PRINT_SETTINGS\n {4}settings\.useWideViewPort = false\n {4}settings\.loadWithOverviewMode = false\n {4}webView\.setInitialScale\(100\)/,
+            "",
           );
-        } else if (!src.includes(anchor)) {
+        if (clean.includes(anchor)) {
+          const patched = clean.replace(anchor, anchor + block);
+          if (patched !== src) fs.writeFileSync(file, patched);
+        } else {
           console.warn("[withKioskLauncher] expo-print anchor not found, WebView settings not patched");
         }
       } catch (e) {

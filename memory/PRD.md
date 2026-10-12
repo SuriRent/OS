@@ -73,3 +73,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Print-WebView (expo-print PrintPDFRenderTask) gepatcht via withDangerousMod in plugins/withKioskLauncher.js: useWideViewPort=false, loadWithOverviewMode=false, setInitialScale(100); textZoom 150 via printAsync-optie; paginahoogte x1.6 voor tekstzoom.
 - Update: textZoom 200, vaste printbreedte 380px (58mm) / 524px (80mm) incl. viewport width; hoogtefactor 2.1.
 - textZoom uit PRINT_RECEIPT (textZoom/text_zoom, 50-500), standaard 200; paginahoogte = h*0.75*zoom/100*1.05.
+- Geen cache: kiosk-WebView cacheEnabled={false} + cacheMode=LOAD_NO_CACHE; print-WebView patch V2 voegt settings.cacheMode=LOAD_NO_CACHE toe (oude patch wordt vervangen); bon-fetch met cache:no-store.

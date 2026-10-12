@@ -216,7 +216,7 @@ export const PRINT_HOOK_JS = `(function(){
     if (o.html) return render(o.html, o.paper, o.source || "html");
     if (!o.url) return;
     var full = new URL(o.url, location.origin);
-    origFetch(full.toString()).then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+    origFetch(full.toString(), {cache: "no-store"}).then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
       .then(function(html){ render(html, o.paper, "url"); })
       .catch(function(e){ log("bon ophalen mislukt " + e); post({type:"PRINT_FAILED", error:String(e)}); });
   };

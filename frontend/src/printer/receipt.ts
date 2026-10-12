@@ -268,10 +268,15 @@ function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
 export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
-// Print WebView text zoom (setTextZoom). Text wraps more when zoomed, so the
-// page height is grown a bit more than the zoom itself.
-const PRINT_TEXT_ZOOM = 200;
-const PRINT_TEXT_ZOOM_HEIGHT = 2.1;
+// Print WebView text zoom (setTextZoom): from PRINT_RECEIPT `textZoom`,
+// default 200. Also used for receipts caught by the print hook.
+const DEFAULT_TEXT_ZOOM = 200;
+let textZoom = DEFAULT_TEXT_ZOOM;
+
+function textZoomOf(p: Record<string, unknown>): number {
+  const n = Number(p.textZoom ?? p.text_zoom ?? p.textzoom);
+  return Number.isFinite(n) && n >= 50 && n <= 500 ? Math.round(n) : DEFAULT_TEXT_ZOOM;
+}
 let lastPrint = 0;
 let dialogOpen = false;
 
@@ -296,12 +301,15 @@ export async function printReady(msg: { html: string; widthPx: number; heightPx:
   dialogOpen = true;
   // expo-print renders HTML into a PDF page of width x height points
   // (default US Letter!). 1 CSS px = 0.75 pt → page exactly as wide as the paper.
-  // Text is zoomed to 200% in the print WebView, so the measured height grows too.
+  // Text is zoomed in the print WebView, so the measured height grows too
+  // (a bit more than the zoom, because zoomed text wraps more).
+  const zoom = textZoom;
   const width = Math.round(msg.widthPx * 0.75);
-  const height = Math.max(width, Math.ceil(msg.heightPx * 0.75 * PRINT_TEXT_ZOOM_HEIGHT) + 6);
+  const height = Math.max(width, Math.ceil(msg.heightPx * 0.75 * (zoom / 100) * 1.05) + 6);
   try {
     status("Printvenster openen...");
-    await Print.printAsync({ html: msg.html, width, height, textZoom: PRINT_TEXT_ZOOM });
+    console.log("[Kiosk] printAsync", width, "x", height, "pt, textZoom", zoom);
+    await Print.printAsync({ html: msg.html, width, height, textZoom: zoom });
     return { ok: true, method: "dialog" };
   } catch (e) {
     status(`Printvenster mislukt: ${String(e)}`, "error");
@@ -321,6 +329,7 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   const rec = p as unknown as Record<string, unknown>;
   const paper = paperOf(rec);
   const url = urlOf(rec);
+  textZoom = textZoomOf(rec);
   if (hasFields(p)) {
     status("Bon wordt opgemaakt...");
     renderInWeb({ html: receiptHtml(p), paper });

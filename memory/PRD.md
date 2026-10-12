@@ -72,3 +72,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Viewport: gerenderde bon-HTML krijgt <meta viewport width=220 (58mm) / 302 (80mm), initial-scale=1.0> + script dat na laden alle viewport-metas zet of er een aanmaakt.
 - Print-WebView (expo-print PrintPDFRenderTask) gepatcht via withDangerousMod in plugins/withKioskLauncher.js: useWideViewPort=false, loadWithOverviewMode=false, setInitialScale(100); textZoom 150 via printAsync-optie; paginahoogte x1.6 voor tekstzoom.
 - Update: textZoom 200, vaste printbreedte 380px (58mm) / 524px (80mm) incl. viewport width; hoogtefactor 2.1.
+- textZoom uit PRINT_RECEIPT (textZoom/text_zoom, 50-500), standaard 200; paginahoogte = h*0.75*zoom/100*1.05.

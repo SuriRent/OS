@@ -173,17 +173,25 @@ export const PRINT_HOOK_JS = `(function(){
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
   function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
   function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
-  function inject(html, css){
-    var head = '<base href="' + location.origin + '/"><style id="kiosk-print">' + css + '</style>';
+  // Viewport fix: render the receipt exactly at paper width (58mm = 220px).
+  function viewportJs(px){
+    return "(function(){var ms=document.querySelectorAll('meta[name=viewport]');" +
+      "if(!ms.length){var m=document.createElement('meta');m.setAttribute('name','viewport');(document.head||document.documentElement).appendChild(m);ms=[m];}" +
+      "for(var i=0;i<ms.length;i++){ms[i].setAttribute('content','width=" + px + ", initial-scale=1.0');}})();";
+  }
+  function inject(html, css, px){
+    var head = '<base href="' + location.origin + '/"><meta name="viewport" content="width=' + px + ', initial-scale=1.0">' +
+      '<style id="kiosk-print">' + css + '</style>' +
+      '<script>' + viewportJs(px) + 'window.addEventListener("load",function(){' + viewportJs(px) + '});<\\/script>';
     return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function(h){ return h + head; }) : head + html;
   }
   function render(html, paper, source){
     var mm = paper === "80mm" ? 80 : 58;
-    var px = Math.round(mm * 96 / 25.4);
+    var px = mm === 80 ? 302 : 220;
     var base = "@page{margin:0}html,body{margin:0 !important;background:#fff}";
     var ifr = document.createElement("iframe");
     ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:" + px + "px;height:10px;border:0;background:#fff";
-    ifr.srcdoc = inject(html, base);
+    ifr.srcdoc = inject(html, base, px);
     var done = false;
     function finish(){ done = true; setTimeout(function(){ ifr.remove(); }, 300); }
     setTimeout(function(){ if (!done) { log("render timeout"); finish(); } }, 10000);
@@ -196,7 +204,7 @@ export const PRINT_HOOK_JS = `(function(){
           var css = base + (zoom < 1 ? "body{zoom:" + zoom.toFixed(4) + "}" : "");
           if (zoom < 1) d.body.style.zoom = zoom;
           var h = Math.ceil(Math.max(d.documentElement.scrollHeight, d.body.scrollHeight, d.body.getBoundingClientRect().height * zoom));
-          post({type:"PRINT_READY", html: inject(html, css), widthPx: px, heightPx: h, paper: mm + "mm", source: source});
+          post({type:"PRINT_READY", html: inject(html, css, px), widthPx: px, heightPx: h, paper: mm + "mm", source: source});
         } catch (e) { log("bon meten fout " + e); }
         finish();
       }, 300);

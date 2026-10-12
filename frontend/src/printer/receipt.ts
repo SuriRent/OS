@@ -268,6 +268,10 @@ function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
 export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
+// Print WebView text zoom (setTextZoom). Text wraps more when zoomed, so the
+// page height is grown a bit more than the zoom itself.
+const PRINT_TEXT_ZOOM = 150;
+const PRINT_TEXT_ZOOM_HEIGHT = 1.6;
 let lastPrint = 0;
 let dialogOpen = false;
 
@@ -292,11 +296,12 @@ export async function printReady(msg: { html: string; widthPx: number; heightPx:
   dialogOpen = true;
   // expo-print renders HTML into a PDF page of width x height points
   // (default US Letter!). 1 CSS px = 0.75 pt → page exactly as wide as the paper.
+  // Text is zoomed to 150% in the print WebView, so the measured height grows too.
   const width = Math.round(msg.widthPx * 0.75);
-  const height = Math.max(width, Math.ceil(msg.heightPx * 0.75) + 6);
+  const height = Math.max(width, Math.ceil(msg.heightPx * 0.75 * PRINT_TEXT_ZOOM_HEIGHT) + 6);
   try {
     status("Printvenster openen...");
-    await Print.printAsync({ html: msg.html, width, height });
+    await Print.printAsync({ html: msg.html, width, height, textZoom: PRINT_TEXT_ZOOM });
     return { ok: true, method: "dialog" };
   } catch (e) {
     status(`Printvenster mislukt: ${String(e)}`, "error");

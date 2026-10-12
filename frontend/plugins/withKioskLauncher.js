@@ -10,7 +10,46 @@
  * These native changes only take effect in a real Android build (APK/AAB),
  * never in Expo Go.
  */
-const { withAndroidManifest, AndroidConfig } = require("expo/config-plugins");
+const { withAndroidManifest, withDangerousMod, AndroidConfig } = require("expo/config-plugins");
+const fs = require("fs");
+const path = require("path");
+
+// expo-print renders receipts in its own WebView. Patch its settings at
+// prebuild: no wide viewport / overview mode, initial scale 100%.
+// (textZoom 150 is passed per print via the expo-print `textZoom` option.)
+function withPrintWebViewSettings(config) {
+  return withDangerousMod(config, [
+    "android",
+    (cfg) => {
+      try {
+        const pkgDir = path.dirname(
+          require.resolve("expo-print/package.json", { paths: [cfg.modRequest.projectRoot] }),
+        );
+        const file = path.join(pkgDir, "android/src/main/java/expo/modules/print/PrintPDFRenderTask.kt");
+        const src = fs.readFileSync(file, "utf8");
+        const anchor = 'settings.defaultTextEncodingName = "UTF-8"';
+        if (!src.includes("KIOSK_PRINT_SETTINGS") && src.includes(anchor)) {
+          fs.writeFileSync(
+            file,
+            src.replace(
+              anchor,
+              `${anchor}
+    // KIOSK_PRINT_SETTINGS
+    settings.useWideViewPort = false
+    settings.loadWithOverviewMode = false
+    webView.setInitialScale(100)`,
+            ),
+          );
+        } else if (!src.includes(anchor)) {
+          console.warn("[withKioskLauncher] expo-print anchor not found, WebView settings not patched");
+        }
+      } catch (e) {
+        console.warn("[withKioskLauncher] expo-print patch skipped:", e.message);
+      }
+      return cfg;
+    },
+  ]);
+}
 
 const { withPermissions } = AndroidConfig.Permissions;
 
@@ -66,6 +105,8 @@ const withKioskLauncher = (config) => {
 
     return cfg;
   });
+
+  config = withPrintWebViewSettings(config);
 
   return config;
 };

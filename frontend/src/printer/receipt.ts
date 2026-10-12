@@ -173,7 +173,7 @@ export const PRINT_HOOK_JS = `(function(){
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
   function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
   function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
-  // Viewport fix: render the receipt exactly at paper width (58mm = 220px).
+  // Viewport fix: render the receipt at a fixed width (58mm = 380px).
   function viewportJs(px){
     return "(function(){var ms=document.querySelectorAll('meta[name=viewport]');" +
       "if(!ms.length){var m=document.createElement('meta');m.setAttribute('name','viewport');(document.head||document.documentElement).appendChild(m);ms=[m];}" +
@@ -187,7 +187,7 @@ export const PRINT_HOOK_JS = `(function(){
   }
   function render(html, paper, source){
     var mm = paper === "80mm" ? 80 : 58;
-    var px = mm === 80 ? 302 : 220;
+    var px = mm === 80 ? 524 : 380; // fixed print width: 58mm = 380px
     var base = "@page{margin:0}html,body{margin:0 !important;background:#fff}";
     var ifr = document.createElement("iframe");
     ifr.style.cssText = "position:fixed;left:-10000px;top:0;width:" + px + "px;height:10px;border:0;background:#fff";
@@ -270,8 +270,8 @@ export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
 // Print WebView text zoom (setTextZoom). Text wraps more when zoomed, so the
 // page height is grown a bit more than the zoom itself.
-const PRINT_TEXT_ZOOM = 150;
-const PRINT_TEXT_ZOOM_HEIGHT = 1.6;
+const PRINT_TEXT_ZOOM = 200;
+const PRINT_TEXT_ZOOM_HEIGHT = 2.1;
 let lastPrint = 0;
 let dialogOpen = false;
 
@@ -296,7 +296,7 @@ export async function printReady(msg: { html: string; widthPx: number; heightPx:
   dialogOpen = true;
   // expo-print renders HTML into a PDF page of width x height points
   // (default US Letter!). 1 CSS px = 0.75 pt → page exactly as wide as the paper.
-  // Text is zoomed to 150% in the print WebView, so the measured height grows too.
+  // Text is zoomed to 200% in the print WebView, so the measured height grows too.
   const width = Math.round(msg.widthPx * 0.75);
   const height = Math.max(width, Math.ceil(msg.heightPx * 0.75 * PRINT_TEXT_ZOOM_HEIGHT) + 6);
   try {

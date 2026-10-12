@@ -16,7 +16,7 @@ const path = require("path");
 
 // expo-print renders receipts in its own WebView. Patch its settings at
 // prebuild: no wide viewport / overview mode, initial scale 100%.
-// (textZoom 150 is passed per print via the expo-print `textZoom` option.)
+// (textZoom 200 is passed per print via the expo-print `textZoom` option.)
 function withPrintWebViewSettings(config) {
   return withDangerousMod(config, [
     "android",

@@ -75,3 +75,8 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - textZoom uit PRINT_RECEIPT (textZoom/text_zoom, 50-500), standaard 200; paginahoogte = h*0.75*zoom/100*1.05.
 - Geen cache: kiosk-WebView cacheEnabled={false} + cacheMode=LOAD_NO_CACHE; print-WebView patch V2 voegt settings.cacheMode=LOAD_NO_CACHE toe (oude patch wordt vervangen); bon-fetch met cache:no-store.
 - KingTop KT-V520 (KTPsdk.aar) opnieuw toegevoegd: modules/ktp-printer (bindServer auto-detect in com.kp.ktsdkservice; handleiding geeft geen bind-details). PRINT_RECEIPT met velden → 26 regels direct via printText (FontSize NORMAL=8, bedrag LARGE=16 vet, setPrinterGray(500), setPrintMode(0), printClose). Fout → Android-printvenster (receiptHtml). FontSize: SMALL 4, NORMAL 8, LARGE 16, XLARGE 24. Proguard keep com.kp/om.kp.
+
+## Update (KT-V520 print fix + diagnostics)
+- KtpPrinterModule.kt: removed printClose()/label calls after thermal printText (could cancel job), per-line grayscale set (SDK default 50 = lightest), descriptor-verified AIDL binding, onNullBinding/onBindingDied logging, in-app native log buffer (getLogs/clearLogs), diagnose() (service installed, services+permissions, state, spVersion), alternative "label" method (prnInit→prnStr→prnStart→printClose).
+- receipt.ts: JS print log, selectable print method (text | label | dialog, stored), testPrint().
+- New admin panel src/printer/PrinterDiagnostics.tsx (after PIN 1234 → "Printer" button): method choice, Diagnose, Test A/B/venster, log view + share.

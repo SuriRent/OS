@@ -2,17 +2,94 @@ import * as Print from "expo-print";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
+import { storage } from "@/src/utils/storage";
+
 // KingTop KT-V520 built-in printer (modules/ktp-printer, KTPsdk.aar).
 type KtpLine = { text: string; size: number; bold: boolean; align: "left" | "center" | "right" };
 type KtpNative = {
   FONT_NORMAL: number; // 8
   FONT_LARGE: number; // 16
   bindServer(): Promise<boolean>;
-  printReceipt(lines: KtpLine[], gray: number): Promise<boolean>;
+  printReceipt(lines: KtpLine[], gray: number, method: "text" | "label"): Promise<boolean>;
+  diagnose(): Promise<Record<string, unknown>>;
+  getLogs(): Promise<string[]>;
+  clearLogs(): Promise<void>;
 };
 const ktp = Platform.OS === "android" ? requireOptionalNativeModule<KtpNative>("KtpPrinter") : null;
 const KTP_GRAY = 500; // print density 50-500
 const KTP_COLS = { normal: 32, large: 16 }; // characters per 58mm line
+
+// ---- Print log (JS side; native log via ktp.getLogs) -----------------------
+const jsLogs: string[] = [];
+export function plog(msg: string) {
+  const t = new Date().toTimeString().slice(0, 8);
+  console.log("[Kiosk]", msg);
+  jsLogs.push(`${t} ${msg}`);
+  if (jsLogs.length > 300) jsLogs.shift();
+}
+plog(`App gestart, KtpPrinter module ${ktp ? "aanwezig" : "ONTBREEKT"} (${Platform.OS})`);
+
+/** All print logs: app (JS) + native KT-V520 module. */
+export async function getPrintLogs(): Promise<string> {
+  const native = ktp ? await ktp.getLogs().catch((e) => [`getLogs fout: ${e}`]) : ["(geen native module)"];
+  return ["== APP ==", ...jsLogs, "", "== KT-V520 NATIVE ==", ...native].join("\n");
+}
+export async function clearPrintLogs() {
+  jsLogs.length = 0;
+  await ktp?.clearLogs();
+}
+export async function diagnosePrinter(): Promise<string> {
+  if (!ktp) return "KtpPrinter module ontbreekt in deze build";
+  const bound = await bindKtp();
+  const d = await ktp.diagnose().catch((e) => ({ fout: String(e) }));
+  return [`Verbonden: ${bound ? "ja" : "nee"}`, ...Object.entries(d).map(([k, v]) =>
+    `${k}: ${Array.isArray(v) ? "\n  " + (v.length ? v.join("\n  ") : "-") : String(v)}`)].join("\n");
+}
+
+// ---- Print method (stored, chosen in the admin diagnostics panel) ---------
+export type PrintMethod = "text" | "label" | "dialog";
+const METHOD_KEY = "ktp_print_method";
+let printMethod: PrintMethod = "text";
+storage.getItem<string>(METHOD_KEY, "text").then((m) => {
+  if (m === "text" || m === "label" || m === "dialog") printMethod = m;
+  plog(`Printmethode: ${printMethod}`);
+});
+export const getPrintMethod = () => printMethod;
+export async function setPrintMethod(m: PrintMethod) {
+  printMethod = m;
+  plog(`Printmethode gewijzigd naar: ${m}`);
+  await storage.setItem(METHOD_KEY, m);
+}
+
+const SAMPLE: ReceiptPayload = {
+  type: "PRINT_RECEIPT",
+  bedrijfsnaam: "SuriRent TESTBON",
+  adres: "Testadres 1",
+  telefoon: "+597 000000",
+  kwitantie: "TEST-0001",
+  datum: new Date().toLocaleDateString("nl-NL"),
+  naam: "Test Huurder",
+  appartement: "HUIS 1A",
+  omschrijving: "Printertest",
+  bedrag: "SRD 1,00",
+  methode: "Contant",
+  openstaand: "SRD 0,00",
+  opmerking: "Dit is een testbon",
+} as ReceiptPayload;
+
+/** Test print from the admin panel. Returns a result text. */
+export async function testPrint(method: PrintMethod): Promise<string> {
+  plog(`Testprint gestart (methode ${method})`);
+  if (method === "dialog") {
+    lastPrint = 0;
+    status("Bon wordt opgemaakt...");
+    renderInWeb({ html: receiptHtml(SAMPLE), paper: "58mm" });
+    return "Printvenster wordt geopend...";
+  }
+  const err = await printOnKtp(SAMPLE, method);
+  plog(err ? `Testprint fout: ${err}` : "Testprint: printer meldt klaar");
+  return err ? `Fout: ${err}` : "Printer meldt: klaar. Is er papier uitgekomen?";
+}
 
 /**
  * Receipt printing for the SuriRent kiosk APK.
@@ -49,11 +126,11 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
   const msg = decode(raw) as Record<string, unknown> | null;
   if (!msg || typeof msg !== "object") return null;
   if (msg.type === "KIOSK_LOG") {
-    console.log("[Kiosk] web:", msg.message);
+    plog(`web: ${msg.message}`);
     return null;
   }
   if (msg.type === "PRINT_READY") {
-    console.log("[Kiosk] PRINT_READY", msg.source, msg.widthPx, "x", msg.heightPx);
+    plog(`PRINT_READY ${msg.source} ${msg.widthPx}x${msg.heightPx}`);
     printReady(msg as unknown as { html: string; widthPx: number; heightPx: number });
     return null;
   }
@@ -227,12 +304,13 @@ let ktpBound: Promise<boolean> | null = null;
 function bindKtp(): Promise<boolean> {
   if (!ktp) return Promise.resolve(false);
   if (!ktpBound) {
+    plog("KT-V520 bindServer...");
     ktpBound = withTimeout(ktp.bindServer(), 25000, "bindServer").catch((e) => {
-      console.warn("[Kiosk] KT-V520 bindServer fout:", e);
+      plog(`KT-V520 bindServer fout: ${e}`);
       return false;
     });
     ktpBound.then((ok) => {
-      console.log("[Kiosk] KT-V520 bindServer:", ok);
+      plog(`KT-V520 bindServer: ${ok ? "verbonden" : "NIET verbonden"}`);
       if (!ok) ktpBound = null; // retry next time
     });
   }
@@ -249,15 +327,21 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 /** Print directly on the KT-V520. Returns "" on success, else the error. */
-async function printOnKtp(p: ReceiptPayload): Promise<string> {
+async function printOnKtp(p: ReceiptPayload, method: "text" | "label"): Promise<string> {
   if (!ktp) return "KT-V520 printermodule ontbreekt in deze app-build";
   if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
   try {
-    await withTimeout(ktp.printReceipt(receiptLines(p), KTP_GRAY), 30000, "printText");
+    const lines = receiptLines(p);
+    plog(`KT-V520 printReceipt: ${lines.length} regels, methode ${method}`);
+    const t = Date.now();
+    await withTimeout(ktp.printReceipt(lines, KTP_GRAY, method), 30000, "printText");
+    plog(`KT-V520 klaar na ${Date.now() - t}ms`);
     return "";
   } catch (e) {
     ktpBound = null;
-    return e instanceof Error ? e.message : String(e);
+    const err = e instanceof Error ? e.message : String(e);
+    plog(`KT-V520 fout: ${err}`);
+    return err;
   }
 }
 
@@ -355,7 +439,7 @@ export function setPrintStatusListener(fn: StatusFn) {
   statusFn = fn;
 }
 function status(msg: string, kind: "info" | "ok" | "error" = "info") {
-  console.log(`[Kiosk] status(${kind}): ${msg}`);
+  plog(`status(${kind}): ${msg}`);
   statusFn(msg, kind);
 }
 
@@ -365,7 +449,8 @@ export function setWebInjector(fn: (js: string) => void) {
   inject = fn;
 }
 function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
-  inject(`window.__kioskPaper=${JSON.stringify(opts.paper)};window.__kioskRender(${JSON.stringify(opts)});true;`);
+  plog(`Bon renderen in WebView (${opts.url ? "url" : "html"}, ${opts.paper})`);
+  inject(`window.__kioskPaper=${JSON.stringify(opts.paper)};if(window.__kioskRender){window.__kioskRender(${JSON.stringify(opts)});}else{window.ReactNativeWebView.postMessage(JSON.stringify({type:"KIOSK_LOG",message:"__kioskRender ontbreekt in pagina"}));}true;`);
 }
 
 export type PrintResult = { ok: boolean; method: "ktp" | "dialog"; error?: string };
@@ -434,14 +519,19 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   const paper = paperOf(rec);
   const url = urlOf(rec);
   textZoom = textZoomOf(rec);
+  plog(`PRINT_RECEIPT ontvangen: velden=${hasFields(p)}, url=${url || "-"}, methode=${printMethod}`);
   if (hasFields(p)) {
+    const useKtp = ktp && printMethod !== "dialog";
     // Same receipt was just printed on the KT-V520 → skip.
-    if (ktp && Date.now() - lastPrint < DEDUPE_MS) return null;
+    if (useKtp && Date.now() - lastPrint < DEDUPE_MS) {
+      plog("Dubbele PRINT_RECEIPT binnen 15s, overgeslagen");
+      return null;
+    }
     // 1. KT-V520 built-in printer, directly (no dialog).
-    if (ktp) {
+    if (useKtp) {
       lastPrint = Date.now();
       status("Bon printen op KT-V520...");
-      const err = await printOnKtp(p);
+      const err = await printOnKtp(p, printMethod as "text" | "label");
       if (!err) {
         status("Bon geprint", "ok");
         return { ok: true, method: "ktp" };
@@ -451,6 +541,7 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
       lastPrint = 0; // allow the dialog fallback below
     }
     // 2. Fallback: Android print dialog.
+    plog("Printvenster (fallback/dialoog) wordt voorbereid");
     status("Bon wordt opgemaakt...");
     renderInWeb({ html: receiptHtml(p), paper });
   } else if (url || p.html) {

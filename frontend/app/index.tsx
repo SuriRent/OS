@@ -25,6 +25,7 @@ import {
   setPrintStatusListener,
   setWebInjector,
 } from "@/src/printer/receipt";
+import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -57,6 +58,7 @@ export default function KioskScreen() {
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [diagVisible, setDiagVisible] = useState(false);
 
   // Fade the splash out as soon as the page is mostly rendered, so a slow
   // remote site never leaves the user staring at a spinner.
@@ -169,6 +171,7 @@ export default function KioskScreen() {
   }, [pin, closePin]);
 
   const resumeKiosk = useCallback(async () => {
+    setDiagVisible(false);
     await enterKiosk();
   }, [enterKiosk]);
 
@@ -255,6 +258,13 @@ export default function KioskScreen() {
         <View style={[styles.unlockedBar, { bottom: insets.bottom + 16 }]} testID="kiosk-unlocked-bar">
           <Text style={styles.unlockedText}>Beheermodus – kiosk ontgrendeld</Text>
           <Pressable
+            testID="printer-diag-button"
+            onPress={() => setDiagVisible(true)}
+            style={[styles.resumeButton, { backgroundColor: colors.surfaceTertiary }]}
+          >
+            <Text style={[styles.resumeButtonText, { color: colors.onSurface }]}>Printer</Text>
+          </Pressable>
+          <Pressable
             testID="resume-kiosk-button"
             onPress={resumeKiosk}
             style={styles.resumeButton}
@@ -265,6 +275,8 @@ export default function KioskScreen() {
       )}
 
       {/* PIN entry sheet. */}
+      {diagVisible && unlocked && <PrinterDiagnostics onClose={() => setDiagVisible(false)} />}
+
       {pinVisible && (
         <View style={styles.pinBackdrop} testID="admin-pin-modal">
           <KeyboardAvoidingView

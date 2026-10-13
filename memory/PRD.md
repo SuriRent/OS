@@ -84,3 +84,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Text size setting (Normaal=prnStr, Groot 30px, Extra groot 36px, Maximaal 42px): larger sizes are rendered natively as 384-dot bitmaps (chunks ≤240px) and printed via prnBitmap. Stored key ktp_text_size. Bitmap path NOT yet verified on device.
 - Cleanup: method A (printText) removed from native + JS; test buttons removed. Panel renamed "Bon-instellingen" (beheermodus): text size Normaal/Groot(30px)/Extra groot(36px), method KT-V520 printer | Printvenster (key ktp_print_method_v3), Diagnose + logboek kept.
 - Bitmap print now wraps on whole words (no mid-word breaks). Printer state != NORMAL (e.g. no paper) now rejects → dialog fallback.
+- PRINT_HOOK_JS: sets window.SURIRENT_KTP = true; wraps window.WebSocket and forwards incoming PRINT_RECEIPT (flat, nested data/payload/message, Socket.IO 42[...]) to the APK → printed via method B (15s dedupe).

@@ -349,12 +349,39 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
  * - Replaces window.print() so a web "print" prints the current page.
  */
 export const PRINT_HOOK_JS = `(function(){
+  // Tell the SuriRent webapp it runs inside the KT-V520 kiosk APK.
+  window.SURIRENT_KTP = true;
   if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
   var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;
   var busy = {};
   var origFetch = window.fetch ? window.fetch.bind(window) : null;
   function post(msg){ try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg)); } catch (e) {} }
   function log(m){ post({type:"KIOSK_LOG", message:String(m)}); }
+  // WebSocket: forward PRINT_RECEIPT messages ({type:"PRINT_RECEIPT", ...fields},
+  // also nested in data/payload or as a Socket.IO "42[event, data]" frame).
+  function wsReceipt(raw){
+    if (typeof raw !== "string" || raw.indexOf("PRINT_RECEIPT") < 0) return null;
+    var s = raw.replace(/^\\d+/, ""), m;
+    try { m = JSON.parse(s); } catch (e) { return null; }
+    if (Array.isArray(m)) m = m[0] === "PRINT_RECEIPT" ? Object.assign({type:"PRINT_RECEIPT"}, m[1] || {}) : m[1];
+    if (m && m.type !== "PRINT_RECEIPT") m = [m.data, m.payload, m.message].filter(function(x){ return x && x.type === "PRINT_RECEIPT"; })[0];
+    return m && m.type === "PRINT_RECEIPT" ? m : null;
+  }
+  if (window.WebSocket) {
+    var OrigWS = window.WebSocket;
+    var WS = function(url, protocols){
+      var ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols);
+      log("WebSocket geopend: " + url);
+      ws.addEventListener("message", function(ev){
+        var r = wsReceipt(ev.data);
+        if (r) { log("PRINT_RECEIPT via WebSocket ontvangen"); post(r); }
+      });
+      return ws;
+    };
+    WS.prototype = OrigWS.prototype;
+    ["CONNECTING","OPEN","CLOSING","CLOSED"].forEach(function(k){ WS[k] = OrigWS[k]; });
+    window.WebSocket = WS;
+  }
   // Viewport fix: render the receipt at a fixed width (58mm = 380px).
   function viewportJs(px){
     return "(function(){var ms=document.querySelectorAll('meta[name=viewport]');" +

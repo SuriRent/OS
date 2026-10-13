@@ -28,3 +28,8 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
 - Alternatieve namen worden ook herkend, zoals `company_name`, `address`, `phone`, `branch`, `description`, `amount`, `method`, `outstanding` en `note`.
 - Een meegestuurde `url` wordt niet op de bon geprint.
 - De bon opent in het Android-printvenster op een pagina van precies 58mm of 80mm breed. De tekst is 8pt, links uitgelijnd en zwart.
+
+## KT-V520 detectie en WebSocket
+- De APK zet `window.SURIRENT_KTP = true` vóór de pagina laadt. De webapp kan hiermee zien dat hij in de KT-V520 kiosk draait.
+- De APK luistert mee op alle WebSockets van de pagina. Elk binnenkomend bericht met `type: "PRINT_RECEIPT"` (plat JSON, genest in `data`/`payload`/`message`, of Socket.IO `42["PRINT_RECEIPT", {...}]`) wordt direct op de ingebouwde printer geprint (zelfde velden als hierboven).
+- Stuurt de webapp hetzelfde bericht daarnaast ook via `ReactNativeWebView.postMessage`, dan wordt het binnen 15 s maar één keer geprint.

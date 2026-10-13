@@ -15,11 +15,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import com.kp.ktsdkservice.data.AidlErrorCode
 import com.kp.ktsdkservice.data.PrinterConstant
 import com.kp.ktsdkservice.printer.AidlPrinter
-import com.kp.ktsdkservice.printer.AidlPrinterListener
-import com.kp.ktsdkservice.printer.PrintItemObj
 import com.kp.ktsdkservice.service.AidlDeviceService
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -83,10 +80,9 @@ class KtpPrinterModule : Module() {
 
     AsyncFunction("bindServer") { promise: Promise -> bindServer(promise) }
 
-    // lines: [{ text, size, bold, align }], method: "text" (printText) | "label" (prnStr/prnStart)
-    // fontPx > 0 (label only): lines rendered as a bitmap at that text height.
-    AsyncFunction("printReceipt") { lines: List<Map<String, Any?>>, gray: Int, method: String, fontPx: Int, promise: Promise ->
-      if (method == "label") printLabel(lines, gray, fontPx, promise) else printReceipt(lines, gray, promise)
+    // lines: [{ text, size, bold, align }]; fontPx > 0: rendered as a bitmap at that text height.
+    AsyncFunction("printReceipt") { lines: List<Map<String, Any?>>, gray: Int, fontPx: Int, promise: Promise ->
+      printLabel(lines, gray, fontPx, promise)
     }
 
     AsyncFunction("diagnose") { diagnose() }
@@ -280,103 +276,8 @@ class KtpPrinterModule : Module() {
     else -> "Onbekende status $state"
   }
 
-  private fun errorName(code: Int): String = when (code) {
-    AidlErrorCode.Printer.ERROR_PRINT_NOPAPER -> "Geen papier"
-    AidlErrorCode.Printer.ERROR_PRINT_HOT -> "Printer te heet"
-    AidlErrorCode.Printer.ERROR_DEV_NOT_OPEN -> "Printer niet geopend"
-    AidlErrorCode.Printer.ERROR_DEV_IS_BUSY -> "Printer bezet"
-    AidlErrorCode.Printer.ERROR_PRINT_ILLIGALARGUMENT -> "Ongeldige printdata"
-    AidlErrorCode.Printer.ERROR_PRINT_TEXT_OTHER -> "Tekstprintfout"
-    AidlErrorCode.Printer.ERROR_PRINT_UNKNOWN -> "Onbekende printerfout"
-    else -> "Printerfout $code"
-  }
-
-  private fun toItem(line: Map<String, Any?>, gray: Int): PrintItemObj {
-    val text = line["text"]?.toString() ?: ""
-    val size = (line["size"] as? Number)?.toInt() ?: PrinterConstant.FontSize.NORMAL
-    val bold = line["bold"] == true
-    val align = when (line["align"]) {
-      "center" -> PrintItemObj.ALIGN.CENTER
-      "right" -> PrintItemObj.ALIGN.RIGHT
-      else -> PrintItemObj.ALIGN.LEFT
-    }
-    // Per-line density defaults to 50 (lightest) → use the requested gray.
-    return PrintItemObj(text, size, bold, align).apply { setGrayscale(gray) }
-  }
-
-  /** True when the printer is ready; otherwise rejects the promise. */
-  private fun readyState(p: AidlPrinter, promise: Promise): Boolean {
-    var state = p.printerState
-    log('I', "getPrinterState = ${stateName(state)}")
-    if (state == PrinterConstant.PrinterState.PRINTER_STATE_NOT_OPEN) {
-      try {
-        log('I', "prnInit() (printer niet geopend)")
-        p.prnInit()
-      } catch (e: Exception) {
-        log('W', "prnInit mislukt", e)
-      }
-      state = p.printerState
-      log('I', "getPrinterState na prnInit = ${stateName(state)}")
-    }
-    if (state != PrinterConstant.PrinterState.PRINTER_STATE_NORMAL) {
-      log('E', "Printer niet klaar: ${stateName(state)}")
-      promise.reject("E_STATE", stateName(state), null)
-      return false
-    }
-    return true
-  }
-
-  // Thermal paper: printText + listener (no printClose: that is the label API
-  // and can cancel the job still in the printer buffer).
-  private fun printReceipt(lines: List<Map<String, Any?>>, gray: Int, promise: Promise) {
-    val p = printer
-    if (p == null) {
-      log('E', "printReceipt: printer niet verbonden")
-      promise.reject("E_NOT_BOUND", "KT-V520 printer niet verbonden", null)
-      return
-    }
-    try {
-      if (!readyState(p, promise)) return
-      p.setPrinterGray(gray)
-      log('I', "setPrinterGray($gray)")
-      val mode = p.setPrintMode(0)
-      log('I', "setPrintMode(0) = $mode")
-      val items = lines.map { toItem(it, gray) }
-      log('I', "printText: ${items.size} regels, eerste regel '${items.firstOrNull()?.text}'")
-      val start = System.currentTimeMillis()
-      p.printText(items, object : AidlPrinterListener.Stub() {
-        private var settled = false
-
-        override fun onPrintFinish() {
-          val ms = System.currentTimeMillis() - start
-          log('I', "onPrintFinish na ${ms}ms")
-          if (ms < 300) log('W', "onPrintFinish erg snel – mogelijk is er niets geprint")
-          try {
-            log('I', "getPrinterState na print = ${stateName(p.printerState)}")
-          } catch (e: Exception) {
-            log('W', "getPrinterState na print mislukt", e)
-          }
-          if (settled) return
-          settled = true
-          promise.resolve(true)
-        }
-
-        override fun onError(code: Int) {
-          val msg = errorName(code)
-          log('E', "onError($code): $msg na ${System.currentTimeMillis() - start}ms")
-          if (settled) return
-          settled = true
-          promise.reject("E_PRINT_$code", msg, null)
-        }
-      })
-      log('I', "printText aangeroepen, wacht op listener...")
-    } catch (e: Exception) {
-      log('E', "printReceipt mislukt", e)
-      promise.reject("E_PRINT", e.message ?: e.toString(), e)
-    }
-  }
-
-  // Alternative: "label" interface (prnInit → prnStr/prnBitmap → prnStart → printClose).
+  // Label interface (prnInit → prnStr/prnBitmap → prnStart → printClose);
+  // printText (thermal interface) prints nothing on the KT-V520.
   private fun printLabel(lines: List<Map<String, Any?>>, gray: Int, fontPx: Int, promise: Promise) {
     val p = printer
     if (p == null) {
@@ -387,7 +288,14 @@ class KtpPrinterModule : Module() {
     try {
       log('I', "printLabel: prnInit()")
       p.prnInit()
-      log('I', "printLabel: getPrinterState = ${stateName(p.printerState)}")
+      val state = p.printerState
+      log('I', "printLabel: getPrinterState = ${stateName(state)}")
+      if (state != PrinterConstant.PrinterState.PRINTER_STATE_NORMAL) {
+        log('E', "Printer niet klaar: ${stateName(state)}")
+        p.printClose()
+        promise.reject("E_STATE", stateName(state), null)
+        return
+      }
       p.setPrinterGray(gray)
       if (fontPx > 0) {
         val parts = renderBitmaps(lines, fontPx)
@@ -424,11 +332,15 @@ class KtpPrinterModule : Module() {
       }
       val align = l["align"]?.toString() ?: "left"
       var text = l["text"]?.toString() ?: ""
-      // Safety wrap if a line is still wider than the paper.
+      // Wrap on whole words when a line is wider than the paper.
       while (text.isNotEmpty()) {
-        val n = paint.breakText(text, true, width.toFloat(), null).coerceAtLeast(1)
-        rows.add(Triple(text.substring(0, n), paint, align))
-        text = text.substring(n)
+        var n = paint.breakText(text, true, width.toFloat(), null).coerceAtLeast(1)
+        if (n < text.length) {
+          val space = text.lastIndexOf(' ', n)
+          if (space > 0) n = space
+        }
+        rows.add(Triple(text.substring(0, n).trimEnd(), paint, align))
+        text = text.substring(n).trimStart()
       }
       if ((l["text"]?.toString() ?: "").isEmpty()) rows.add(Triple(" ", paint, align))
     }

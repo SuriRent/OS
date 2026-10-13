@@ -10,7 +10,7 @@ type KtpNative = {
   FONT_NORMAL: number; // 8
   FONT_LARGE: number; // 16
   bindServer(): Promise<boolean>;
-  printReceipt(lines: KtpLine[], gray: number, method: "text" | "label", fontPx: number): Promise<boolean>;
+  printReceipt(lines: KtpLine[], gray: number, fontPx: number): Promise<boolean>;
   diagnose(): Promise<Record<string, unknown>>;
   getLogs(): Promise<string[]>;
   clearLogs(): Promise<void>;
@@ -46,13 +46,13 @@ export async function diagnosePrinter(): Promise<string> {
     `${k}: ${Array.isArray(v) ? "\n  " + (v.length ? v.join("\n  ") : "-") : String(v)}`)].join("\n");
 }
 
-// ---- Print method (stored, chosen in the admin diagnostics panel) ---------
-export type PrintMethod = "text" | "label" | "dialog";
-// v2: method B (label) works on the KT-V520, A (printText) prints nothing.
-const METHOD_KEY = "ktp_print_method_v2";
-let printMethod: PrintMethod = "label";
-storage.getItem<string>(METHOD_KEY, "label").then((m) => {
-  if (m === "text" || m === "label" || m === "dialog") printMethod = m;
+// ---- Print method + text size (stored, chosen in the admin panel) --------
+// "printer": KT-V520 directly (label interface), "dialog": Android print dialog.
+export type PrintMethod = "printer" | "dialog";
+const METHOD_KEY = "ktp_print_method_v3";
+let printMethod: PrintMethod = "printer";
+storage.getItem<string>(METHOD_KEY, "printer").then((m) => {
+  if (m === "printer" || m === "dialog") printMethod = m;
   plog(`Printmethode: ${printMethod}`);
 });
 export const getPrintMethod = () => printMethod;
@@ -62,13 +62,12 @@ export async function setPrintMethod(m: PrintMethod) {
   await storage.setItem(METHOD_KEY, m);
 }
 
-// Text size for method B: 0 = printer's own font (prnStr), else text height
-// in dots (bitmap print, 58mm = 384 dots wide).
+// 0 = printer's own font (prnStr), else text height in dots
+// (bitmap print, 58mm = 384 dots wide).
 export const TEXT_SIZES = [
   { px: 0, label: "Normaal" },
   { px: 30, label: "Groot" },
   { px: 36, label: "Extra groot" },
-  { px: 42, label: "Maximaal" },
 ] as const;
 const SIZE_KEY = "ktp_text_size";
 let textSizePx = 0;
@@ -84,36 +83,6 @@ export async function setTextSize(px: number) {
 }
 // Characters per line: monospace glyph ≈ 0.6 × text height.
 const colsFor = (px: number) => (px ? Math.floor(384 / (px * 0.6)) : KTP_COLS.normal);
-
-const SAMPLE: ReceiptPayload = {
-  type: "PRINT_RECEIPT",
-  bedrijfsnaam: "SuriRent TESTBON",
-  adres: "Testadres 1",
-  telefoon: "+597 000000",
-  kwitantie: "TEST-0001",
-  datum: new Date().toLocaleDateString("nl-NL"),
-  naam: "Test Huurder",
-  appartement: "HUIS 1A",
-  omschrijving: "Printertest",
-  bedrag: "SRD 1,00",
-  methode: "Contant",
-  openstaand: "SRD 0,00",
-  opmerking: "Dit is een testbon",
-} as ReceiptPayload;
-
-/** Test print from the admin panel. Returns a result text. */
-export async function testPrint(method: PrintMethod): Promise<string> {
-  plog(`Testprint gestart (methode ${method})`);
-  if (method === "dialog") {
-    lastPrint = 0;
-    status("Bon wordt opgemaakt...");
-    renderInWeb({ html: receiptHtml(SAMPLE), paper: "58mm" });
-    return "Printvenster wordt geopend...";
-  }
-  const err = await printOnKtp(SAMPLE, method);
-  plog(err ? `Testprint fout: ${err}` : "Testprint: printer meldt klaar");
-  return err ? `Fout: ${err}` : "Printer meldt: klaar. Is er papier uitgekomen?";
-}
 
 /**
  * Receipt printing for the SuriRent kiosk APK.
@@ -352,15 +321,15 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 /** Print directly on the KT-V520. Returns "" on success, else the error. */
-async function printOnKtp(p: ReceiptPayload, method: "text" | "label"): Promise<string> {
+async function printOnKtp(p: ReceiptPayload): Promise<string> {
   if (!ktp) return "KT-V520 printermodule ontbreekt in deze app-build";
   if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
   try {
-    const fontPx = method === "label" ? textSizePx : 0;
+    const fontPx = textSizePx;
     const lines = receiptLines(p, colsFor(fontPx));
-    plog(`KT-V520 printReceipt: ${lines.length} regels, methode ${method}, tekst ${fontPx || "normaal"}`);
+    plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
-    await withTimeout(ktp.printReceipt(lines, KTP_GRAY, method, fontPx), 30000, "printText");
+    await withTimeout(ktp.printReceipt(lines, KTP_GRAY, fontPx), 30000, "print");
     plog(`KT-V520 klaar na ${Date.now() - t}ms`);
     return "";
   } catch (e) {
@@ -557,7 +526,7 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
     if (useKtp) {
       lastPrint = Date.now();
       status("Bon printen op KT-V520...");
-      const err = await printOnKtp(p, printMethod as "text" | "label");
+      const err = await printOnKtp(p);
       if (!err) {
         status("Bon geprint", "ok");
         return { ok: true, method: "ktp" };

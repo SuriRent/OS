@@ -12,17 +12,15 @@ import {
   getTextSize,
   setPrintMethod,
   setTextSize,
-  testPrint,
 } from "@/src/printer/receipt";
 import { makeStyles } from "@/src/theme";
 
 const METHODS: { key: PrintMethod; label: string }[] = [
-  { key: "label", label: "B: prnStr (werkt)" },
-  { key: "text", label: "A: printText" },
+  { key: "printer", label: "KT-V520 printer" },
   { key: "dialog", label: "Printvenster" },
 ];
 
-/** Admin panel: printer status, test prints, print method and logs. */
+/** Admin panel: receipt text size, print method, diagnose and logs. */
 export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -55,10 +53,27 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]} testID="printer-diagnostics">
       <View style={styles.header}>
-        <Text style={styles.title}>Printer diagnose</Text>
+        <Text style={styles.title}>Bon-instellingen</Text>
         <Pressable onPress={onClose} style={styles.closeBtn} testID="diag-close">
           <Text style={styles.closeText}>Sluiten</Text>
         </Pressable>
+      </View>
+
+      <Text style={styles.label}>Tekstgrootte van de bon</Text>
+      <View style={styles.row}>
+        {TEXT_SIZES.map((s) => (
+          <Pressable
+            key={s.px}
+            testID={`diag-size-${s.px}`}
+            onPress={() => {
+              setSize(s.px);
+              setTextSize(s.px);
+            }}
+            style={[styles.chip, size === s.px && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, size === s.px && styles.chipTextActive]}>{s.label}</Text>
+          </Pressable>
+        ))}
       </View>
 
       <Text style={styles.label}>Printmethode voor bonnen</Text>
@@ -78,28 +93,8 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
         ))}
       </View>
 
-      <Text style={styles.label}>Tekstgrootte (methode B)</Text>
-      <View style={styles.row}>
-        {TEXT_SIZES.map((s) => (
-          <Pressable
-            key={s.px}
-            testID={`diag-size-${s.px}`}
-            onPress={() => {
-              setSize(s.px);
-              setTextSize(s.px);
-            }}
-            style={[styles.chip, size === s.px && styles.chipActive]}
-          >
-            <Text style={[styles.chipText, size === s.px && styles.chipTextActive]}>{s.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-
       <View style={styles.row}>
         <Btn label="Diagnose" testID="diag-run" onPress={() => run(diagnosePrinter)} />
-        <Btn label="Test A" testID="diag-test-text" onPress={() => run(() => testPrint("text"))} />
-        <Btn label="Test B" testID="diag-test-label" onPress={() => run(() => testPrint("label"))} />
-        <Btn label="Test venster" testID="diag-test-dialog" onPress={() => run(() => testPrint("dialog"))} />
       </View>
 
       {busy ? <ActivityIndicator style={styles.result} /> : !!result && <Text style={styles.result} testID="diag-result">{result}</Text>}

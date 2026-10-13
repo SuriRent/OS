@@ -82,3 +82,5 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - New admin panel src/printer/PrinterDiagnostics.tsx (after PIN 1234 → "Printer" button): method choice, Diagnose, Test A/B/venster, log view + share.
 - User test: method A (printText) prints nothing, method B (label: prnInit→prnStr→prnStart→printClose) works → B is default (storage key ktp_print_method_v2).
 - Text size setting (Normaal=prnStr, Groot 30px, Extra groot 36px, Maximaal 42px): larger sizes are rendered natively as 384-dot bitmaps (chunks ≤240px) and printed via prnBitmap. Stored key ktp_text_size. Bitmap path NOT yet verified on device.
+- Cleanup: method A (printText) removed from native + JS; test buttons removed. Panel renamed "Bon-instellingen" (beheermodus): text size Normaal/Groot(30px)/Extra groot(36px), method KT-V520 printer | Printvenster (key ktp_print_method_v3), Diagnose + logboek kept.
+- Bitmap print now wraps on whole words (no mid-word breaks). Printer state != NORMAL (e.g. no paper) now rejects → dialog fallback.

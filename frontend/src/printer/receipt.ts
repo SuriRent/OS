@@ -10,7 +10,7 @@ type KtpNative = {
   FONT_NORMAL: number; // 8
   FONT_LARGE: number; // 16
   bindServer(): Promise<boolean>;
-  printReceipt(lines: KtpLine[], gray: number, method: "text" | "label"): Promise<boolean>;
+  printReceipt(lines: KtpLine[], gray: number, method: "text" | "label", fontPx: number): Promise<boolean>;
   diagnose(): Promise<Record<string, unknown>>;
   getLogs(): Promise<string[]>;
   clearLogs(): Promise<void>;
@@ -48,9 +48,10 @@ export async function diagnosePrinter(): Promise<string> {
 
 // ---- Print method (stored, chosen in the admin diagnostics panel) ---------
 export type PrintMethod = "text" | "label" | "dialog";
-const METHOD_KEY = "ktp_print_method";
-let printMethod: PrintMethod = "text";
-storage.getItem<string>(METHOD_KEY, "text").then((m) => {
+// v2: method B (label) works on the KT-V520, A (printText) prints nothing.
+const METHOD_KEY = "ktp_print_method_v2";
+let printMethod: PrintMethod = "label";
+storage.getItem<string>(METHOD_KEY, "label").then((m) => {
   if (m === "text" || m === "label" || m === "dialog") printMethod = m;
   plog(`Printmethode: ${printMethod}`);
 });
@@ -60,6 +61,29 @@ export async function setPrintMethod(m: PrintMethod) {
   plog(`Printmethode gewijzigd naar: ${m}`);
   await storage.setItem(METHOD_KEY, m);
 }
+
+// Text size for method B: 0 = printer's own font (prnStr), else text height
+// in dots (bitmap print, 58mm = 384 dots wide).
+export const TEXT_SIZES = [
+  { px: 0, label: "Normaal" },
+  { px: 30, label: "Groot" },
+  { px: 36, label: "Extra groot" },
+  { px: 42, label: "Maximaal" },
+] as const;
+const SIZE_KEY = "ktp_text_size";
+let textSizePx = 0;
+storage.getItem<number>(SIZE_KEY, 0).then((n) => {
+  if (typeof n === "number" && TEXT_SIZES.some((s) => s.px === n)) textSizePx = n;
+  plog(`Tekstgrootte: ${textSizePx || "normaal"}`);
+});
+export const getTextSize = () => textSizePx;
+export async function setTextSize(px: number) {
+  textSizePx = px;
+  plog(`Tekstgrootte gewijzigd naar: ${px || "normaal"}`);
+  await storage.setItem(SIZE_KEY, px);
+}
+// Characters per line: monospace glyph ≈ 0.6 × text height.
+const colsFor = (px: number) => (px ? Math.floor(384 / (px * 0.6)) : KTP_COLS.normal);
 
 const SAMPLE: ReceiptPayload = {
   type: "PRINT_RECEIPT",
@@ -250,19 +274,20 @@ ${body}
 }
 
 /** The same 26-line receipt as text lines for the KT-V520 (font 8, left). */
-function receiptLines(p: ReceiptPayload): KtpLine[] {
+function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
   if (!ktp) return [];
   const N = ktp.FONT_NORMAL;
   const L = ktp.FONT_LARGE;
+  const bigCols = cols === KTP_COLS.normal ? KTP_COLS.large : Math.floor(cols / 1.4);
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
   const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
   const line = (text: string, align: KtpLine["align"] = "left", bold = false, size = N): KtpLine => ({ text, size, bold, align });
-  const dash = line("-".repeat(KTP_COLS.normal));
+  const dash = line("-".repeat(cols));
   // Label left + value right on one line (value on its own line if too long).
   const lr = (label: string, value: string, big = false): KtpLine[] => {
-    const cols = big ? KTP_COLS.large : KTP_COLS.normal;
-    const gap = cols - label.length - value.length;
+    const n = big ? bigCols : cols;
+    const gap = n - label.length - value.length;
     if (gap >= 1) return [line(label + " ".repeat(gap) + value, "left", big, big ? L : N)];
     return [line(label), line(value, "right", big, big ? L : N)];
   };
@@ -331,10 +356,11 @@ async function printOnKtp(p: ReceiptPayload, method: "text" | "label"): Promise<
   if (!ktp) return "KT-V520 printermodule ontbreekt in deze app-build";
   if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
   try {
-    const lines = receiptLines(p);
-    plog(`KT-V520 printReceipt: ${lines.length} regels, methode ${method}`);
+    const fontPx = method === "label" ? textSizePx : 0;
+    const lines = receiptLines(p, colsFor(fontPx));
+    plog(`KT-V520 printReceipt: ${lines.length} regels, methode ${method}, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
-    await withTimeout(ktp.printReceipt(lines, KTP_GRAY, method), 30000, "printText");
+    await withTimeout(ktp.printReceipt(lines, KTP_GRAY, method, fontPx), 30000, "printText");
     plog(`KT-V520 klaar na ${Date.now() - t}ms`);
     return "";
   } catch (e) {

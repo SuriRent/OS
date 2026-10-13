@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -79,8 +84,9 @@ class KtpPrinterModule : Module() {
     AsyncFunction("bindServer") { promise: Promise -> bindServer(promise) }
 
     // lines: [{ text, size, bold, align }], method: "text" (printText) | "label" (prnStr/prnStart)
-    AsyncFunction("printReceipt") { lines: List<Map<String, Any?>>, gray: Int, method: String, promise: Promise ->
-      if (method == "label") printLabel(lines, gray, promise) else printReceipt(lines, gray, promise)
+    // fontPx > 0 (label only): lines rendered as a bitmap at that text height.
+    AsyncFunction("printReceipt") { lines: List<Map<String, Any?>>, gray: Int, method: String, fontPx: Int, promise: Promise ->
+      if (method == "label") printLabel(lines, gray, fontPx, promise) else printReceipt(lines, gray, promise)
     }
 
     AsyncFunction("diagnose") { diagnose() }
@@ -370,8 +376,8 @@ class KtpPrinterModule : Module() {
     }
   }
 
-  // Alternative: "label" interface (prnInit → prnStr → prnStart → printClose).
-  private fun printLabel(lines: List<Map<String, Any?>>, gray: Int, promise: Promise) {
+  // Alternative: "label" interface (prnInit → prnStr/prnBitmap → prnStart → printClose).
+  private fun printLabel(lines: List<Map<String, Any?>>, gray: Int, fontPx: Int, promise: Promise) {
     val p = printer
     if (p == null) {
       log('E', "printLabel: printer niet verbonden")
@@ -383,8 +389,14 @@ class KtpPrinterModule : Module() {
       p.prnInit()
       log('I', "printLabel: getPrinterState = ${stateName(p.printerState)}")
       p.setPrinterGray(gray)
-      lines.forEach { p.prnStr((it["text"]?.toString() ?: "") + "\n") }
-      log('I', "printLabel: ${lines.size} regels via prnStr, prnStart()")
+      if (fontPx > 0) {
+        val parts = renderBitmaps(lines, fontPx)
+        parts.forEach { p.prnBitmap(it) }
+        log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${fontPx}px, ${parts.size} delen), prnStart()")
+      } else {
+        lines.forEach { p.prnStr((it["text"]?.toString() ?: "") + "\n") }
+        log('I', "printLabel: ${lines.size} regels via prnStr, prnStart()")
+      }
       val start = System.currentTimeMillis()
       p.prnStart()
       log('I', "printLabel: prnStart klaar na ${System.currentTimeMillis() - start}ms, state = ${stateName(p.printerState)}")
@@ -395,5 +407,58 @@ class KtpPrinterModule : Module() {
       log('E', "printLabel mislukt", e)
       promise.reject("E_PRINT", e.message ?: e.toString(), e)
     }
+  }
+
+  // Draw the receipt lines (monospace, black on white) at 384 dots (58mm),
+  // split into parts so each bitmap stays well below the binder limit.
+  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int): List<Bitmap> {
+    val width = 384
+    val rows = mutableListOf<Triple<String, Paint, String>>()
+    lines.forEach { l ->
+      val big = (l["size"] as? Number)?.toInt() == PrinterConstant.FontSize.LARGE
+      val paint = Paint().apply {
+        color = Color.BLACK
+        isAntiAlias = false
+        typeface = Typeface.create(Typeface.MONOSPACE, if (l["bold"] == true || big) Typeface.BOLD else Typeface.NORMAL)
+        textSize = if (big) fontPx * 1.4f else fontPx.toFloat()
+      }
+      val align = l["align"]?.toString() ?: "left"
+      var text = l["text"]?.toString() ?: ""
+      // Safety wrap if a line is still wider than the paper.
+      while (text.isNotEmpty()) {
+        val n = paint.breakText(text, true, width.toFloat(), null).coerceAtLeast(1)
+        rows.add(Triple(text.substring(0, n), paint, align))
+        text = text.substring(n)
+      }
+      if ((l["text"]?.toString() ?: "").isEmpty()) rows.add(Triple(" ", paint, align))
+    }
+    val parts = mutableListOf<Bitmap>()
+    var i = 0
+    while (i < rows.size) {
+      val chunk = mutableListOf<Triple<String, Paint, String>>()
+      var h = 0
+      while (i < rows.size && (h < 240 || chunk.isEmpty())) {
+        chunk.add(rows[i])
+        h += (rows[i].second.textSize * 1.25f).toInt()
+        i++
+      }
+      val bmp = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
+      val c = Canvas(bmp)
+      c.drawColor(Color.WHITE)
+      var y = 0f
+      chunk.forEach { (t, paint, align) ->
+        val lh = (paint.textSize * 1.25f).toInt()
+        val w = paint.measureText(t)
+        val x = when (align) {
+          "center" -> (width - w) / 2f
+          "right" -> width - w
+          else -> 0f
+        }.coerceAtLeast(0f)
+        c.drawText(t, x, y + paint.textSize, paint)
+        y += lh
+      }
+      parts.add(bmp)
+    }
+    return parts
   }
 }

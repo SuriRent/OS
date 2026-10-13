@@ -4,18 +4,21 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   PrintMethod,
+  TEXT_SIZES,
   clearPrintLogs,
   diagnosePrinter,
   getPrintLogs,
   getPrintMethod,
+  getTextSize,
   setPrintMethod,
+  setTextSize,
   testPrint,
 } from "@/src/printer/receipt";
 import { makeStyles } from "@/src/theme";
 
 const METHODS: { key: PrintMethod; label: string }[] = [
+  { key: "label", label: "B: prnStr (werkt)" },
   { key: "text", label: "A: printText" },
-  { key: "label", label: "B: prnStr" },
   { key: "dialog", label: "Printvenster" },
 ];
 
@@ -24,14 +27,15 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const [method, setMethod] = useState<PrintMethod>(getPrintMethod());
+  const [size, setSize] = useState<number>(getTextSize());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [logs, setLogs] = useState("");
 
   const refreshLogs = useCallback(async () => setLogs(await getPrintLogs()), []);
   useEffect(() => {
-    refreshLogs();
-  }, [refreshLogs]);
+    getPrintLogs().then(setLogs);
+  }, []);
 
   const run = useCallback(
     async (fn: () => Promise<string>) => {
@@ -70,6 +74,23 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
             style={[styles.chip, method === m.key && styles.chipActive]}
           >
             <Text style={[styles.chipText, method === m.key && styles.chipTextActive]}>{m.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <Text style={styles.label}>Tekstgrootte (methode B)</Text>
+      <View style={styles.row}>
+        {TEXT_SIZES.map((s) => (
+          <Pressable
+            key={s.px}
+            testID={`diag-size-${s.px}`}
+            onPress={() => {
+              setSize(s.px);
+              setTextSize(s.px);
+            }}
+            style={[styles.chip, size === s.px && styles.chipActive]}
+          >
+            <Text style={[styles.chipText, size === s.px && styles.chipTextActive]}>{s.label}</Text>
           </Pressable>
         ))}
       </View>

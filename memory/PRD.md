@@ -80,3 +80,5 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - KtpPrinterModule.kt: removed printClose()/label calls after thermal printText (could cancel job), per-line grayscale set (SDK default 50 = lightest), descriptor-verified AIDL binding, onNullBinding/onBindingDied logging, in-app native log buffer (getLogs/clearLogs), diagnose() (service installed, services+permissions, state, spVersion), alternative "label" method (prnInit→prnStr→prnStart→printClose).
 - receipt.ts: JS print log, selectable print method (text | label | dialog, stored), testPrint().
 - New admin panel src/printer/PrinterDiagnostics.tsx (after PIN 1234 → "Printer" button): method choice, Diagnose, Test A/B/venster, log view + share.
+- User test: method A (printText) prints nothing, method B (label: prnInit→prnStr→prnStart→printClose) works → B is default (storage key ktp_print_method_v2).
+- Text size setting (Normaal=prnStr, Groot 30px, Extra groot 36px, Maximaal 42px): larger sizes are rendered natively as 384-dot bitmaps (chunks ≤240px) and printed via prnBitmap. Stored key ktp_text_size. Bitmap path NOT yet verified on device.

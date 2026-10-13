@@ -1,4 +1,18 @@
 import * as Print from "expo-print";
+import { requireOptionalNativeModule } from "expo-modules-core";
+import { Platform } from "react-native";
+
+// KingTop KT-V520 built-in printer (modules/ktp-printer, KTPsdk.aar).
+type KtpLine = { text: string; size: number; bold: boolean; align: "left" | "center" | "right" };
+type KtpNative = {
+  FONT_NORMAL: number; // 8
+  FONT_LARGE: number; // 16
+  bindServer(): Promise<boolean>;
+  printReceipt(lines: KtpLine[], gray: number): Promise<boolean>;
+};
+const ktp = Platform.OS === "android" ? requireOptionalNativeModule<KtpNative>("KtpPrinter") : null;
+const KTP_GRAY = 500; // print density 50-500
+const KTP_COLS = { normal: 32, large: 16 }; // characters per 58mm line
 
 /**
  * Receipt printing for the SuriRent kiosk APK.
@@ -158,6 +172,95 @@ ${body}
 </body></html>`;
 }
 
+/** The same 26-line receipt as text lines for the KT-V520 (font 8, left). */
+function receiptLines(p: ReceiptPayload): KtpLine[] {
+  if (!ktp) return [];
+  const N = ktp.FONT_NORMAL;
+  const L = ktp.FONT_LARGE;
+  const r = p as unknown as Record<string, unknown>;
+  const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
+  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
+  const line = (text: string, align: KtpLine["align"] = "left", bold = false, size = N): KtpLine => ({ text, size, bold, align });
+  const dash = line("-".repeat(KTP_COLS.normal));
+  // Label left + value right on one line (value on its own line if too long).
+  const lr = (label: string, value: string, big = false): KtpLine[] => {
+    const cols = big ? KTP_COLS.large : KTP_COLS.normal;
+    const gap = cols - label.length - value.length;
+    if (gap >= 1) return [line(label + " ".repeat(gap) + value, "left", big, big ? L : N)];
+    return [line(label), line(value, "right", big, big ? L : N)];
+  };
+  const nr = v("kwitantie");
+  return [
+    line(v("bedrijfsnaam"), "center", true), // 1
+    line(v("adres"), "center"), // 2
+    line(`TEL: ${v("telefoon")}`, "center"), // 3
+    dash, // 4
+    line("KWITANTIE", "center"), // 5
+    dash, // 6
+    ...lr("NR.", nr), // 7
+    ...lr("DATUM", v("datum")), // 8
+    dash, // 9
+    line("HUURDER:"), // 10
+    line(v("naam")), // 11
+    line(unit), // 12
+    dash, // 13
+    line("OMSCHRIJVING:"), // 14
+    line(v("omschrijving")), // 15
+    dash, // 16
+    ...lr("BETAALD", v("bedrag"), true), // 17
+    ...lr("BETAALWIJZE", v("methode")), // 18
+    dash, // 19
+    ...lr("Nog openstaand:", v("openstaand")), // 20
+    dash, // 21
+    line("OPMERKING:"), // 22
+    line(v("opmerking")), // 23
+    dash, // 24
+    line("Bedankt voor uw betaling", "center"), // 25
+    line(`- ${nr} -`, "center"), // 26
+    line(" "),
+    line(" "),
+    line(" "),
+  ];
+}
+
+let ktpBound: Promise<boolean> | null = null;
+function bindKtp(): Promise<boolean> {
+  if (!ktp) return Promise.resolve(false);
+  if (!ktpBound) {
+    ktpBound = withTimeout(ktp.bindServer(), 25000, "bindServer").catch((e) => {
+      console.warn("[Kiosk] KT-V520 bindServer fout:", e);
+      return false;
+    });
+    ktpBound.then((ok) => {
+      console.log("[Kiosk] KT-V520 bindServer:", ok);
+      if (!ok) ktpBound = null; // retry next time
+    });
+  }
+  return ktpBound;
+}
+// Connect at app start so the first receipt prints quickly.
+bindKtp();
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what}: geen antwoord na ${ms / 1000}s`)), ms)),
+  ]);
+}
+
+/** Print directly on the KT-V520. Returns "" on success, else the error. */
+async function printOnKtp(p: ReceiptPayload): Promise<string> {
+  if (!ktp) return "KT-V520 printermodule ontbreekt in deze app-build";
+  if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
+  try {
+    await withTimeout(ktp.printReceipt(receiptLines(p), KTP_GRAY), 30000, "printText");
+    return "";
+  } catch (e) {
+    ktpBound = null;
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 /**
  * Injected into the WebView.
  * - window.__kioskRender({url|html, paper}) fetches/renders a receipt
@@ -265,7 +368,7 @@ function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
   inject(`window.__kioskPaper=${JSON.stringify(opts.paper)};window.__kioskRender(${JSON.stringify(opts)});true;`);
 }
 
-export type PrintResult = { ok: boolean; method: "dialog"; error?: string };
+export type PrintResult = { ok: boolean; method: "ktp" | "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
 // Print WebView text zoom (setTextZoom): from PRINT_RECEIPT `textZoom`,
@@ -309,7 +412,8 @@ export async function printReady(msg: { html: string; widthPx: number; heightPx:
   try {
     status("Printvenster openen...");
     console.log("[Kiosk] printAsync", width, "x", height, "pt, textZoom", zoom);
-    await Print.printAsync({ html: msg.html, width, height, textZoom: zoom });
+    // textZoom is supported by the Android print WebView (PrintOptions.kt) but missing in the TS type.
+    await Print.printAsync({ html: msg.html, width, height, textZoom: zoom } as Print.PrintOptions);
     return { ok: true, method: "dialog" };
   } catch (e) {
     status(`Printvenster mislukt: ${String(e)}`, "error");
@@ -331,6 +435,22 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   const url = urlOf(rec);
   textZoom = textZoomOf(rec);
   if (hasFields(p)) {
+    // Same receipt was just printed on the KT-V520 → skip.
+    if (ktp && Date.now() - lastPrint < DEDUPE_MS) return null;
+    // 1. KT-V520 built-in printer, directly (no dialog).
+    if (ktp) {
+      lastPrint = Date.now();
+      status("Bon printen op KT-V520...");
+      const err = await printOnKtp(p);
+      if (!err) {
+        status("Bon geprint", "ok");
+        return { ok: true, method: "ktp" };
+      }
+      console.warn("[Kiosk] KT-V520 printfout:", err);
+      status(`Printfout: ${err}. Printvenster wordt geopend...`, "error");
+      lastPrint = 0; // allow the dialog fallback below
+    }
+    // 2. Fallback: Android print dialog.
     status("Bon wordt opgemaakt...");
     renderInWeb({ html: receiptHtml(p), paper });
   } else if (url || p.html) {

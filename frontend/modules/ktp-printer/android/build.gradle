@@ -1,0 +1,29 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+group = 'expo.modules.ktpprinter'
+version = '1.0.0'
+
+// Same setup as published Expo modules (the 'expo-module-gradle-plugin' id
+// is not resolvable in the EAS build environment).
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useDefaultAndroidSdkVersions()
+useExpoPublishing()
+
+android {
+  namespace "expo.modules.ktpprinter"
+
+  defaultConfig {
+    minSdkVersion 21
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  // KingTop KT-V520 Print SDK. libs/KTPsdk.aar only contains classes.jar
+  // (+ AIDL sources); a local .aar is not allowed inside a library module,
+  // so its classes.jar is linked directly.
+  implementation files('libs/ktpsdk-classes.jar')
+}

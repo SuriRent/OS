@@ -2,6 +2,7 @@ import * as Print from "expo-print";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
+import { bt, getBtPrinter, printOnBt, wrapLines } from "@/src/printer/bluetooth";
 import { storage } from "@/src/utils/storage";
 
 // KingTop KT-V520 built-in printer (modules/ktp-printer, KTPsdk.aar).
@@ -32,11 +33,13 @@ plog(`App gestart, KtpPrinter module ${ktp ? "aanwezig" : "ONTBREEKT"} (${Platfo
 /** All print logs: app (JS) + native KT-V520 module. */
 export async function getPrintLogs(): Promise<string> {
   const native = ktp ? await ktp.getLogs().catch((e) => [`getLogs fout: ${e}`]) : ["(geen native module)"];
-  return ["== APP ==", ...jsLogs, "", "== KT-V520 NATIVE ==", ...native].join("\n");
+  const btLogs = bt ? await bt.getLogs().catch((e) => [`getLogs fout: ${e}`]) : ["(geen native module)"];
+  return ["== APP ==", ...jsLogs, "", "== KT-V520 NATIVE ==", ...native, "", "== BLUETOOTH ==", ...btLogs].join("\n");
 }
 export async function clearPrintLogs() {
   jsLogs.length = 0;
   await ktp?.clearLogs();
+  await bt?.clearLogs();
 }
 export async function diagnosePrinter(): Promise<string> {
   if (!ktp) return "KtpPrinter module ontbreekt in deze build";
@@ -242,11 +245,10 @@ ${body}
 </body></html>`;
 }
 
-/** The same 26-line receipt as text lines for the KT-V520 (font 8, left). */
+/** The same 26-line receipt as text lines (KT-V520 + Bluetooth ESC/POS). */
 function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
-  if (!ktp) return [];
-  const N = ktp.FONT_NORMAL;
-  const L = ktp.FONT_LARGE;
+  const N = 8; // = KtpPrinter.FONT_NORMAL
+  const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size)
   const bigCols = cols === KTP_COLS.normal ? KTP_COLS.large : Math.floor(cols / 1.4);
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
@@ -338,6 +340,32 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
     plog(`KT-V520 fout: ${err}`);
     return err;
   }
+}
+
+/** Print on the paired Bluetooth printer (ESC/POS, 58mm = 32 columns). */
+async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
+  // Text size: Normaal → normal, Groot → double height, Extra groot → double size.
+  const scale = textSizePx >= 36 ? 2 : textSizePx > 0 ? 1 : 0;
+  const cols = scale === 2 ? 16 : 32;
+  const lines = wrapLines(receiptLines(p, cols), cols, 16);
+  plog(`Bluetooth print naar ${getBtPrinter()?.name || getBtPrinter()?.address}: ${lines.length} regels, schaal ${scale}`);
+  const t = Date.now();
+  const err = await withTimeout(printOnBt(lines, scale), 45000, "Bluetooth print").catch((e) => String(e?.message ?? e));
+  plog(err ? `Bluetooth fout: ${err}` : `Bluetooth klaar na ${Date.now() - t}ms`);
+  return err;
+}
+
+/** Test receipt on the Bluetooth printer (settings panel). Returns "" or the error. */
+export function testBtPrint(): Promise<string> {
+  return printReceiptOnBt({
+    type: "PRINT_RECEIPT",
+    bedrijfsnaam: "SuriRent TESTBON",
+    kwitantie: "TEST-0001",
+    datum: new Date().toLocaleDateString("nl-NL"),
+    naam: "Test Huurder",
+    omschrijving: "Bluetooth printertest",
+    bedrag: "SRD 1,00",
+  } as ReceiptPayload);
 }
 
 /**
@@ -475,7 +503,7 @@ function renderInWeb(opts: { url?: string; html?: string; paper: string }) {
   inject(`window.__kioskPaper=${JSON.stringify(opts.paper)};if(window.__kioskRender){window.__kioskRender(${JSON.stringify(opts)});}else{window.ReactNativeWebView.postMessage(JSON.stringify({type:"KIOSK_LOG",message:"__kioskRender ontbreekt in pagina"}));}true;`);
 }
 
-export type PrintResult = { ok: boolean; method: "ktp" | "dialog"; error?: string };
+export type PrintResult = { ok: boolean; method: "ktp" | "bt" | "dialog"; error?: string };
 
 const DEDUPE_MS = 15000; // one dialog per receipt (auto + manual triggers)
 // Print WebView text zoom (setTextZoom): from PRINT_RECEIPT `textZoom`,
@@ -543,26 +571,40 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   textZoom = textZoomOf(rec);
   plog(`PRINT_RECEIPT ontvangen: velden=${hasFields(p)}, url=${url || "-"}, methode=${printMethod}`);
   if (hasFields(p)) {
-    const useKtp = ktp && printMethod !== "dialog";
-    // Same receipt was just printed on the KT-V520 → skip.
-    if (useKtp && Date.now() - lastPrint < DEDUPE_MS) {
+    const direct = printMethod !== "dialog";
+    // KT-V520 present = module in this build and its print server is bound.
+    const useKtp = direct && !!ktp && (await bindKtp());
+    const useBt = direct && !!bt && !!getBtPrinter();
+    // Same receipt was just printed directly → skip.
+    if ((useKtp || useBt) && Date.now() - lastPrint < DEDUPE_MS) {
       plog("Dubbele PRINT_RECEIPT binnen 15s, overgeslagen");
       return null;
     }
+    lastPrint = Date.now();
     // 1. KT-V520 built-in printer, directly (no dialog).
     if (useKtp) {
-      lastPrint = Date.now();
       status("Bon printen op KT-V520...");
       const err = await printOnKtp(p);
       if (!err) {
         status("Bon geprint", "ok");
         return { ok: true, method: "ktp" };
       }
-      console.warn("[Kiosk] KT-V520 printfout:", err);
-      status(`Printfout: ${err}. Printvenster wordt geopend...`, "error");
-      lastPrint = 0; // allow the dialog fallback below
+      status(`Printfout KT-V520: ${err}`, "error");
+    } else if (direct) {
+      plog("Geen KT-V520 beschikbaar");
     }
-    // 2. Fallback: Android print dialog.
+    // 2. Paired Bluetooth printer.
+    if (useBt) {
+      status("Bon printen op Bluetooth printer...");
+      const err = await printReceiptOnBt(p);
+      if (!err) {
+        status("Bon geprint", "ok");
+        return { ok: true, method: "bt" };
+      }
+      status(`Printfout Bluetooth: ${err}`, "error");
+    }
+    lastPrint = 0; // allow the dialog fallback below
+    // 3. Fallback: Android print dialog.
     plog("Printvenster (fallback/dialoog) wordt voorbereid");
     status("Bon wordt opgemaakt...");
     renderInWeb({ html: receiptHtml(p), paper });

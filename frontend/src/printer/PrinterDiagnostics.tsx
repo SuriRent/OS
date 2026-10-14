@@ -13,10 +13,11 @@ import {
   setPrintMethod,
   setTextSize,
 } from "@/src/printer/receipt";
+import { BluetoothSection } from "@/src/printer/BluetoothSection";
 import { makeStyles } from "@/src/theme";
 
 const METHODS: { key: PrintMethod; label: string }[] = [
-  { key: "printer", label: "KT-V520 printer" },
+  { key: "printer", label: "Direct (KT-V520 / Bluetooth)" },
   { key: "dialog", label: "Printvenster" },
 ];
 
@@ -51,7 +52,11 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]} testID="printer-diagnostics">
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}
+      testID="printer-diagnostics"
+    >
       <View style={styles.header}>
         <Text style={styles.title}>Bon-instellingen</Text>
         <Pressable onPress={onClose} style={styles.closeBtn} testID="diag-close">
@@ -93,6 +98,8 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
         ))}
       </View>
 
+      <BluetoothSection />
+
       <View style={styles.row}>
         <Btn label="Diagnose" testID="diag-run" onPress={() => run(diagnosePrinter)} />
       </View>
@@ -105,10 +112,10 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
         <Btn label="Delen" testID="diag-share" onPress={() => Share.share({ message: logs })} />
         <Btn label="Wissen" testID="diag-clear" onPress={async () => { await clearPrintLogs(); refreshLogs(); }} />
       </View>
-      <ScrollView style={styles.logBox} contentContainerStyle={styles.logContent}>
+      <ScrollView style={styles.logBox} contentContainerStyle={styles.logContent} nestedScrollEnabled>
         <Text style={styles.logText} selectable testID="diag-logs">{logs}</Text>
       </ScrollView>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -122,7 +129,8 @@ function Btn({ label, onPress, testID }: { label: string; onPress: () => void; t
 }
 
 const useStyles = makeStyles((colors) => ({
-  root: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.surface, paddingHorizontal: 16, gap: 12 },
+  root: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.surface },
+  content: { paddingHorizontal: 16, gap: 12 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { color: colors.onSurface, fontSize: 22, fontWeight: "800" },
   closeBtn: { paddingVertical: 10, paddingHorizontal: 16, borderRadius: 10, backgroundColor: colors.brandPrimary },
@@ -137,7 +145,7 @@ const useStyles = makeStyles((colors) => ({
   btn: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   btnText: { color: colors.onSurface, fontWeight: "600", fontSize: 14 },
   result: { color: colors.onSurface, fontSize: 14, backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 10 },
-  logBox: { flex: 1, backgroundColor: colors.surfaceSecondary, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
+  logBox: { height: 320, backgroundColor: colors.surfaceSecondary, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
   logContent: { padding: 10 },
   logText: { color: colors.onSurfaceSecondary, fontSize: 11, fontFamily: "monospace" },
 }));

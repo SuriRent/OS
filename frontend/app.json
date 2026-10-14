@@ -20,7 +20,8 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#0B1220"
+        "backgroundImage": "./assets/images/adaptive-icon-background.png",
+        "backgroundColor": "#FC6201"
       },
       "package": "com.emergent.kiosklauncher.gw0m9m"
     },

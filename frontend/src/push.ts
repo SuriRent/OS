@@ -36,6 +36,19 @@ function setStatus(step: string, ok: boolean, token?: string) {
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let attempt = 0;
 
+// Full FCM token, also exposed to the webapp (window.SURIRENT_FCM_TOKEN) for
+// servers that send via Firebase directly.
+let fcmToken = "";
+let tokenListener: ((t: string) => void) | null = null;
+export const getFcmToken = () => fcmToken;
+export function onFcmToken(fn: (t: string) => void): () => void {
+  tokenListener = fn;
+  if (fcmToken) fn(fcmToken);
+  return () => {
+    if (tokenListener === fn) tokenListener = null;
+  };
+}
+
 /** Ask permission, get the native FCM token and register it. Runs on every app open. */
 export async function registerForPush(): Promise<boolean> {
   if (Platform.OS === "web") return false;
@@ -76,6 +89,8 @@ async function doRegister(): Promise<boolean> {
     }
     const short = `${String(token).slice(0, 12)}…(${String(token).length})`;
     plog(`Push: FCM-token ${short}`);
+    fcmToken = String(token);
+    tokenListener?.(fcmToken);
     const id = await getDeviceId();
     const res = await fetch(`${BACKEND}/api/register-push`, {
       method: "POST",

@@ -68,3 +68,20 @@ anders toont Android niets als de app op de achtergrond/gesloten is. Gebruik kan
 ```
 (POST https://fcm.googleapis.com/v1/projects/surirent-b7379/messages:send met OAuth2-token van het service account.)
 Let op: het token kan wijzigen; laat de webapp het bij elk opstarten opnieuw doorsturen.
+
+## window.onFcmToken (aanroep vanuit de APK)
+Zodra de APK het FCM-token heeft (en bij elke paginalading) roept hij aan:
+```js
+window.onFcmToken('TOKEN', 'Toestelnaam');   // bijv. ('eeRCM3E9SeS_…', 'KingTop V520')
+```
+- Toestelnaam = Android-apparaatnaam (Instellingen → Over het apparaat), anders "fabrikant model".
+- Bestaat `window.onFcmToken` nog niet (scripts laden nog), dan probeert de APK het ~10 s lang elke 0,5 s opnieuw.
+- De functie kan meerdere keren per sessie worden aangeroepen: sla het token op als upsert (per toestel).
+Voorbeeld in de webapp:
+```js
+window.onFcmToken = function (token, naam) {
+  fetch('/api/kiosk/fcm-token', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+    body: JSON.stringify({ token: token, toestel: naam, kiosk_id: window.SURIRENT_DEVICE_ID }) });
+};
+```

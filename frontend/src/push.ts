@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Alert, Linking, Platform } from "react-native";
 
@@ -41,6 +42,19 @@ let attempt = 0;
 let fcmToken = "";
 let tokenListener: ((t: string) => void) | null = null;
 export const getFcmToken = () => fcmToken;
+
+// Device name for the webapp, e.g. "KT-V520 Balie" (Android device name) or "KingTop V520".
+export const DEVICE_NAME =
+  Device.deviceName || [Device.manufacturer, Device.modelName].filter(Boolean).join(" ") || "Kiosk";
+
+/**
+ * Calls window.onFcmToken('TOKEN','Toestelnaam') in the webapp. Retries for ~10s
+ * if the page has not defined onFcmToken yet (scripts still loading).
+ */
+export function fcmTokenJs(token: string, name: string): string {
+  const args = `${JSON.stringify(token)},${JSON.stringify(name)}`;
+  return `(function(){var n=0;function go(){if(typeof window.onFcmToken==="function"){try{window.onFcmToken(${args});window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:"KIOSK_LOG",message:"onFcmToken aangeroepen"}));}catch(e){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:"KIOSK_LOG",message:"onFcmToken fout: "+e}));}}else if(n++<20){setTimeout(go,500);}else{window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify({type:"KIOSK_LOG",message:"window.onFcmToken ontbreekt in de webapp"}));}}go();})();`;
+}
 export function onFcmToken(fn: (t: string) => void): () => void {
   tokenListener = fn;
   if (fcmToken) fn(fcmToken);

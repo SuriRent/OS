@@ -25,7 +25,7 @@ import {
   setPrintStatusListener,
   setWebInjector,
 } from "@/src/printer/receipt";
-import { getDeviceId, onFcmToken, onPushUrl } from "@/src/push";
+import { DEVICE_NAME, fcmTokenJs, getDeviceId, onFcmToken, onPushUrl } from "@/src/push";
 import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { makeStyles, useTheme } from "@/src/theme";
@@ -66,7 +66,7 @@ export default function KioskScreen() {
   const [kioskId, setKioskId] = useState("");
   const [fcm, setFcm] = useState("");
   const idJs = `window.SURIRENT_DEVICE_ID=${JSON.stringify(kioskId)};window.SURIRENT_FCM_TOKEN=${JSON.stringify(fcm)};`;
-  const pushInfoJs = `${idJs}try{window.dispatchEvent(new CustomEvent("surirent-native-ready",{detail:{deviceId:window.SURIRENT_DEVICE_ID,fcmToken:window.SURIRENT_FCM_TOKEN,ktp:true}}));}catch(e){}true;`;
+  const pushInfoJs = `${idJs}try{window.dispatchEvent(new CustomEvent("surirent-native-ready",{detail:{deviceId:window.SURIRENT_DEVICE_ID,fcmToken:window.SURIRENT_FCM_TOKEN,ktp:true}}));}catch(e){}${fcm ? fcmTokenJs(fcm, DEVICE_NAME) : ""}true;`;
   useEffect(() => {
     getDeviceId().then(setKioskId);
     const offToken = onFcmToken(setFcm);

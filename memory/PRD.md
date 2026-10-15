@@ -102,3 +102,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Status bar visible: StatusBar style light (was hidden), root paddingTop insets.top.
 
 - Statusbalk volgt automatisch de bovenkleur van de webpagina (kiosk oranje → witte iconen, beheer licht → donkere iconen) via src/kiosk/statusBarColor.ts
+- Android-navigatiebalk volgt de onderkleur van de webpagina (expo-navigation-bar, knopkleur licht/donker automatisch)

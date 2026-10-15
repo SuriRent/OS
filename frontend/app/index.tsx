@@ -1,4 +1,5 @@
 import { useKeepAwake } from "expo-keep-awake";
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -28,7 +29,7 @@ import {
 import { DEVICE_NAME, fcmTokenJs, getDeviceId, onFcmToken, onPushUrl } from "@/src/push";
 import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
-import { STATUSBAR_HOOK_JS, isLightColor, parseStatusBarMessage } from "@/src/kiosk/statusBarColor";
+import { PageColors, STATUSBAR_HOOK_JS, isLightColor, parseStatusBarMessage } from "@/src/kiosk/statusBarColor";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -131,7 +132,7 @@ export default function KioskScreen() {
     return () => setPrintStatusListener(() => {});
   }, []);
 
-  const [pageColor, setPageColor] = useState<string | null>(null);
+  const [pageColor, setPageColor] = useState<PageColors | null>(null);
 
   const onWebMessage = useCallback(async (data: string) => {
     const barColor = parseStatusBarMessage(data);
@@ -225,16 +226,28 @@ export default function KioskScreen() {
   }, [enterKiosk]);
 
   // Use the page colour only when the web page itself is on screen.
-  const showPageColor = !!pageColor && !overlayMounted && !diagVisible;
+  const page = !overlayMounted && !diagVisible ? pageColor : null;
 
   // -----------------------------------------------------------------------
   return (
     <View
-      style={[styles.root, { paddingTop: insets.top }, showPageColor && { backgroundColor: pageColor }]}
+      style={[
+        styles.root,
+        { paddingTop: insets.top, paddingBottom: insets.bottom },
+        page && { backgroundColor: page.top },
+      ]}
       testID="kiosk-root"
     >
       {/* Status bar always visible; its background follows the web page's top colour. */}
-      <StatusBar style={showPageColor && isLightColor(pageColor ?? "") ? "dark" : "light"} />
+      <StatusBar style={page && isLightColor(page.top) ? "dark" : "light"} />
+      {/* Navigation bar follows the web page's bottom colour (dark buttons on light pages). */}
+      <NavigationBar style={page && isLightColor(page.bottom) ? "dark" : "light"} />
+      {page && (
+        <View
+          pointerEvents="none"
+          style={[styles.navBarFill, { height: insets.bottom, backgroundColor: page.bottom }]}
+        />
+      )}
 
       <WebView
         ref={webRef}
@@ -417,6 +430,12 @@ const useStyles = makeStyles((colors) => ({
   root: {
     flex: 1,
     backgroundColor: colors.surface,
+  },
+  navBarFill: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   webview: {
     flex: 1,

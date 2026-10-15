@@ -1,4 +1,4 @@
-// Matches the Android status bar to the top colour of the loaded web page,
+// Matches the Android status bar and navigation bar to the top colour of the loaded web page,
 // so it blends with both the kiosk (orange) and the beheer (light) screens.
 
 export const STATUSBAR_MSG = "__surirent_statusbar";
@@ -9,6 +9,9 @@ export const STATUSBAR_HOOK_JS = `
 (function(){
   if (window.__srStatusBarHook) return; window.__srStatusBarHook = true;
   var last = "";
+  function sample(y){
+    return colorOf(document.elementFromPoint(Math.round(window.innerWidth / 2), y) || document.body);
+  }
   function colorOf(el){
     while (el && el.nodeType === 1) {
       var s = getComputedStyle(el);
@@ -22,11 +25,11 @@ export const STATUSBAR_HOOK_JS = `
   }
   function check(){
     try {
-      var el = document.elementFromPoint(Math.round(window.innerWidth / 2), 2) || document.body;
-      var c = colorOf(el);
-      if (c !== last && window.ReactNativeWebView) {
-        last = c;
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "${STATUSBAR_MSG}", color: c }));
+      var top = sample(2), bottom = sample(window.innerHeight - 2);
+      var key = top + "|" + bottom;
+      if (key !== last && window.ReactNativeWebView) {
+        last = key;
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "${STATUSBAR_MSG}", color: top, bottom: bottom }));
       }
     } catch (e) {}
   }
@@ -36,11 +39,14 @@ export const STATUSBAR_HOOK_JS = `
 true;
 `;
 
-export function parseStatusBarMessage(data: string): string | null {
+export type PageColors = { top: string; bottom: string };
+
+export function parseStatusBarMessage(data: string): PageColors | null {
   if (!data.includes(STATUSBAR_MSG)) return null;
   try {
     const msg = JSON.parse(data);
-    return msg?.type === STATUSBAR_MSG && typeof msg.color === "string" ? msg.color : null;
+    if (msg?.type !== STATUSBAR_MSG || typeof msg.color !== "string") return null;
+    return { top: msg.color, bottom: typeof msg.bottom === "string" ? msg.bottom : msg.color };
   } catch {
     return null;
   }

@@ -24,7 +24,6 @@ export function PushSection({ kioskId, onDone }: { kioskId: string; onDone: () =
 
   return (
     <View style={styles.box} testID="push-section">
-      <Text style={styles.label}>Pushmeldingen</Text>
       <Text style={styles.value} selectable testID="diag-kiosk-id">
         Kiosk-ID: {kioskId || "-"}
       </Text>

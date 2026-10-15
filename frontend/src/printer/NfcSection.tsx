@@ -19,7 +19,6 @@ export function NfcSection() {
 
   return (
     <View style={styles.box} testID="nfc-section">
-      <Text style={styles.label}>NFC</Text>
       <Text style={[styles.value, state === "on" ? styles.ok : styles.err]} testID="nfc-state">
         {LABEL[state]}
       </Text>

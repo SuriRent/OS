@@ -98,3 +98,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Receipt: added huurder telefoon (TEL: under appartement) and MEDEWERKER (under betaalwijze) in KTP/BT lines + HTML fallback; field aliases F.huurderTelefoon / F.medewerker.
 - Layout v3 (KTP+BT): only bedrijfsnaam large (KTP Normaal: prnBitmap 24px*1.4 for that line, rest prnStr); BETAALD/Nog openstaand normal size, left aligned 'Label: value'; 'Ontvangen door:' + name on next line. HTML fallback unchanged.
 - Push sound: webapp chime (triangle E5/A5/E6, from SuriRent bundle function wl) synthesized to assets/sounds/surirent_melding.wav; expo-notifications plugin sounds + defaultChannel 'meldingen'; channel 'meldingen' (MAX, custom sound, vibration) in _layout, old 'default' channel deleted.
+- Admin settings panel (PrinterDiagnostics.tsx) split into tabs: Bon (size, method, Printer controleren) | Bluetooth | Pushmeldingen | NFC | Logboek. Admin bar button renamed 'Instellingen'.

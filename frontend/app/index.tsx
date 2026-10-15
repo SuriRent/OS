@@ -326,7 +326,7 @@ export default function KioskScreen() {
             onPress={() => setDiagVisible(true)}
             style={[styles.resumeButton, { backgroundColor: colors.surfaceTertiary }]}
           >
-            <Text style={[styles.resumeButtonText, { color: colors.onSurface }]}>Bon-instellingen</Text>
+            <Text style={[styles.resumeButtonText, { color: colors.onSurface }]}>Instellingen</Text>
           </Pressable>
           <Pressable
             testID="resume-kiosk-button"

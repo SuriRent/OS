@@ -107,7 +107,7 @@ export function BluetoothSection() {
 
   return (
     <View style={styles.box} testID="bt-section">
-      <Text style={styles.label}>Bluetooth printer (als er geen KT-V520 is)</Text>
+      <Text style={styles.label}>Wordt gebruikt als er geen KT-V520 printer is</Text>
       <Text style={styles.value} testID="bt-selected">
         {printer ? `Gekoppeld: ${printer.name} (${printer.address})` : "Geen Bluetooth printer gekoppeld"}
       </Text>

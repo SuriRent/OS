@@ -218,8 +218,9 @@ export default function KioskScreen() {
 
   // -----------------------------------------------------------------------
   return (
-    <View style={styles.root} testID="kiosk-root">
-      <StatusBar hidden />
+    <View style={[styles.root, { paddingTop: insets.top }]} testID="kiosk-root">
+      {/* Status bar always visible (time, battery, signal); content starts below it. */}
+      <StatusBar style="light" />
 
       <WebView
         ref={webRef}

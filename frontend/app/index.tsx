@@ -25,6 +25,7 @@ import {
   setPrintStatusListener,
   setWebInjector,
 } from "@/src/printer/receipt";
+import { getDeviceId, onPushUrl } from "@/src/push";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -59,6 +60,20 @@ export default function KioskScreen() {
   const [pinError, setPinError] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [diagVisible, setDiagVisible] = useState(false);
+  // Kiosk id for push notifications, exposed to the webapp as window.SURIRENT_DEVICE_ID.
+  const [kioskId, setKioskId] = useState("");
+  const idJs = kioskId ? `window.SURIRENT_DEVICE_ID=${JSON.stringify(kioskId)};` : "";
+  useEffect(() => {
+    getDeviceId().then((id) => {
+      setKioskId(id);
+      webRef.current?.injectJavaScript(`window.SURIRENT_DEVICE_ID=${JSON.stringify(id)};true;`);
+    });
+    // Tapped push notification link → open inside the kiosk WebView.
+    return onPushUrl((url) => {
+      const target = new URL(url, KIOSK_URL).toString();
+      webRef.current?.injectJavaScript(`window.location.href=${JSON.stringify(target)};true;`);
+    });
+  }, []);
 
   // Fade the splash out as soon as the page is mostly rendered, so a slow
   // remote site never leaves the user staring at a spinner.
@@ -205,8 +220,8 @@ export default function KioskScreen() {
         onLoadProgress={({ nativeEvent }) => {
           if (nativeEvent.progress >= 0.65) hideOverlay();
         }}
-        injectedJavaScriptBeforeContentLoaded={PRINT_HOOK_JS}
-        injectedJavaScript={PRINT_HOOK_JS}
+        injectedJavaScriptBeforeContentLoaded={idJs + PRINT_HOOK_JS}
+        injectedJavaScript={idJs + PRINT_HOOK_JS}
         onLoadEnd={hideOverlay}
         onMessage={({ nativeEvent }) => onWebMessage(nativeEvent.data)}
         pullToRefreshEnabled={false}

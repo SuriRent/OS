@@ -1,0 +1,46 @@
+{
+  "summary": "FCM push notifications feature verified end-to-end on the preview env. BACKEND (12/12 pytest PASS, /app/backend/tests/test_push.py): (1) POST /api/register-push upserts into Mongo push_devices BEFORE the relay call, then returns 500 'EMERGENT_PUSH_KEY missing or invalid' with the placeholder key — EXPECTED. Verified doc persistence via direct MongoClient query. Re-register with same device_id is a true upsert (count stays 1, platform updates). Missing field → 422. (2) POST /api/push/send: no X-Api-Key → 401, wrong X-Api-Key → 401, correct key + body with explicit device_ids → relays (500 placeholder key, EXPECTED), correct key + no body device_ids + empty push_devices collection → 404 'Geen kiosks geregistreerd', correct key + no body device_ids + at least one registered device → relays (500 placeholder, EXPECTED), missing title/message → 422. (3) GET /api/push/devices: no key → 401, wrong key → 401, valid key → 200 list of {device_id, platform, last_seen} with NO Mongo _id leak. FRONTEND (web smoke on https://kiosk-launcher-5.preview.emergentagent.com @ 390x844): app loads with zero page errors, 5 taps on admin-tap-zone opens admin-pin-modal, PIN 1234 → kiosk-unlocked-bar, printer-diag-button opens printer-diagnostics panel. diag-kiosk-id shows 'Kiosk-ID (pushmeldingen): kiosk-2f6214b94eac' and remains EXACTLY the same after a full page reload — confirming storage persistence via src/utils/storage.ts. Only web console noise is a benign expo-notifications warning ('Listening to push token changes is not yet fully supported on web. Adding a listener will have no effect.') which is harmless because registerForPush/nudgeIfBlocked both short-circuit on Platform.OS==='web'. STATIC REVIEW: _layout.tsx correctly sets Notifications.setNotificationHandler + setNotificationChannelAsync at module scope (fires before any notification arrives), registers addNotificationResponseReceivedListener (warm tap) AND getLastNotificationResponseAsync (cold-start tap) in useEffect, and routes {deeplink|action_url} to openPushUrl → index.tsx injects window.location.href in the WebView (stays inside the kiosk). src/push.ts: registerForPush requests permission, fetches native FCM token via getDevicePushTokenAsync, POSTs {user_id, platform, device_token} to /api/register-push — all guarded by Platform.OS!=='web'. app.json has expo-notifications plugin configured with icon + brand color and android.googleServicesFile=./google-services.json. No deprecated expo-* packages. No SafeAreaView misuse. Zero React Native red screens.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/push/send", "issue": "FastAPI validates the Pydantic body BEFORE the X-Api-Key header check in _check_api_key, so an unauthenticated caller receives a 422 schema error for an invalid body instead of a generic 401. Minor info leak (reveals field names) — consider using a Depends() header check with a dependency ordering trick or validating the key first inside the handler before body access."},
+      {"endpoint": "push.py", "issue": "Module-level httpx.AsyncClient _client is created at import time (push.py:23) with its own event loop binding. Works fine under uvicorn because every request runs in the same loop, but any future script that imports push.py outside a FastAPI app (e.g. a one-off CLI/cron) will trip 'RuntimeError: Event loop is closed'. Low priority."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_push.py",
+    "/app/test_reports/pytest/push_results.xml",
+    "/app/test_reports/iteration_14.json",
+    "/tmp/push_diag_1.png"
+  ],
+  "action_items": [
+    "No changes required for this feature. All backend contracts and frontend wiring match the spec. The 500 'EMERGENT_PUSH_KEY missing or invalid' responses on /api/register-push and /api/push/send are expected with the placeholder key and will become 200 on deploy once EMERGENT_PUSH_KEY is set to the real value.",
+    "OPTIONAL hardening: in push.py move the X-Api-Key check ahead of body validation (e.g. x_api_key: str = Depends(verify_key) before body: SendPushBody) so unauth callers get a clean 401 rather than a 422 that reveals schema fields.",
+    "OPTIONAL: register.push upsert currently only sets device_id/platform/last_seen in the Mongo doc; the FCM device_token itself is passed only to the Emergent relay, never stored locally. If you ever want to bypass the relay or support debugging/re-sending to an exact token, consider also $set-ing device_token (push.py:50-54)."
+  ],
+  "critical_code_review_comments": [
+    "push.py register_push correctly upserts BEFORE relaying so a transient Emergent 401 (as in this env) does NOT drop the device registration — Mongo state and relay state are decoupled. Good.",
+    "push.py send_push enforces the Emergent documented limit of 100 recipients per /trigger call (raises on >100) AND push_send chunks ids into 100-sized batches via `for i in range(0, len(ids), 100): await send_push(ids[i:i+100], data)`. Spec-correct.",
+    "push.py send_push handles the three Emergent provider-level error codes (insufficient_credits/integration_disabled/daily_limit_reached) with a 402 'Push gepauzeerd' response and the idempotency_key_in_progress retry (3 attempts, 3s backoff). Nicely done.",
+    "_layout.tsx places setNotificationHandler and setNotificationChannelAsync at MODULE SCOPE, not inside useEffect, which is the Expo-documented pattern so the handler is registered BEFORE any notification is dispatched (cold-start race). Correct.",
+    "Cold-start tap handling via Notifications.getLastNotificationResponseAsync is wired in addition to the warm addNotificationResponseReceivedListener — this covers all three app states (foreground/background/closed). Correct.",
+    "push.ts getDeviceId is memoised via a module-level Promise cache AND persists to storage, so repeated calls (e.g. during the initial render + after push url events) return the same stable id. Verified empirically: id stayed 'kiosk-2f6214b94eac' across a full reload.",
+    "index.tsx exposes window.SURIRENT_DEVICE_ID to the WebView via both injectedJavaScriptBeforeContentLoaded AND injectedJavaScript AND an explicit injectJavaScript on load — defense in depth, so the webapp can always read the kiosk id regardless of load timing.",
+    "src/push.ts registerForPush, nudgeIfBlocked, and _layout.tsx's addNotificationResponseReceivedListener are ALL guarded by Platform.OS!=='web', so the web preview never crashes and never hits unsupported expo-notifications web APIs. Confirmed in-browser."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_push.py (new file, 12 tests, all pass)"
+  ],
+  "success_rate": {"backend": "100% (12/12 passed in 1.51s)", "frontend": "100% (7/7 smoke steps passed, 0 page errors, 0 red screens)"},
+  "seed_data_creation": "Transient Mongo docs in push_devices with device_id prefix 'TEST_kiosk-*' are created and torn down by the pytest module-scoped mongo fixture (test_push.py's mongo fixture deletes all TEST_ prefixed devices on teardown). One test (test_send_broadcast_empty_db_returns_404) deliberately purges push_devices to force the empty-DB 404 branch — in a non-local env the main agent may want to swap that for a filtered delete; here the Mongo instance is a dev DB (DB_NAME=test_database) so it's fine.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Admin PIN=1234. Preview URL=https://kiosk-launcher-5.preview.emergentagent.com. X-Api-Key for /api/push/* lives at SURIRENT_PUSH_API_KEY in backend/.env. EMERGENT_PUSH_KEY=placeholder is INTENTIONAL — DO NOT change it; any upstream relay call returns 401 and the endpoint translates that to a 500 'EMERGENT_PUSH_KEY missing or invalid'. test_push.py has 12 tests covering auth, upsert persistence, 404 empty-db branch, 422 schema branch, and the expected 500 relay branch. Push device id generation lives in src/push.ts getDeviceId() → persisted under storage key 'kiosk_device_id'; the id is also exposed to the WebView as window.SURIRENT_DEVICE_ID and surfaced in the admin panel via diag-kiosk-id. Real FCM delivery (background/locked-screen notification) requires a native Android build + a non-placeholder EMERGENT_PUSH_KEY and cannot be tested in Expo Go or the web preview — pure static review only for that path.",
+  "rca_of_issue": "No bug. New FCM feature is correctly wired. Backend contract validated end-to-end against the placeholder key (relay=500 EXPECTED). Frontend web smoke shows a stable, persistable kiosk device id and no crashes."
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "96508953070",
+    "project_id": "surirent-b7379",
+    "storage_bucket": "surirent-b7379.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:96508953070:android:d03f62649542e454fd0eff",
+        "android_client_info": {
+          "package_name": "com.emergent.kiosklauncher.gw0m9m"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBUdHcjS8FYf9P8w_ZCJN7mqyMJFQDKvSs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

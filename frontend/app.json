@@ -23,7 +23,8 @@
         "backgroundImage": "./assets/images/adaptive-icon-background.png",
         "backgroundColor": "#FC6201"
       },
-      "package": "com.emergent.kiosklauncher.gw0m9m"
+      "package": "com.emergent.kiosklauncher.gw0m9m",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -55,6 +56,13 @@
             "enableShrinkResourcesInReleaseBuilds": true,
             "extraProguardRules": "# --- React Native / Hermes core ---\n-keep,allowobfuscation class com.facebook.react.** { *; }\n-keep class com.facebook.hermes.** { *; }\n-keep class com.facebook.jni.** { *; }\n-dontwarn com.facebook.react.**\n-keep @com.facebook.proguard.annotations.DoNotStrip class *\n-keepclassmembers class * { @com.facebook.proguard.annotations.DoNotStrip *; }\n-keepclassmembers class * { @com.facebook.react.bridge.ReactMethod *; }\n-keepclassmembers class * { native <methods>; }\n# --- Expo modules ---\n-keep class expo.modules.** { *; }\n-dontwarn expo.modules.**\n# --- react-native-webview ---\n-keep class com.reactnativecommunity.webview.** { *; }\n-dontwarn com.reactnativecommunity.webview.**\n# --- Keep JS-exposed annotations & enums ---\n-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod\n-keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }\n# --- OkHttp / Okio (networking used by WebView bridge) ---\n-dontwarn okhttp3.**\n-dontwarn okio.**\n# --- KingTop KT-V520 Print SDK (AIDL service binding + Parcelables) ---\n-keep class com.kp.ktsdkservice.** { *; }\n-keep interface com.kp.ktsdkservice.** { *; }\n-keep class om.kp.ktsdkservice.** { *; }\n-dontwarn com.kp.ktsdkservice.**\n-dontwarn om.kp.ktsdkservice.**"
           }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/adaptive-icon.png",
+          "color": "#FC6201"
         }
       ]
     ],

@@ -59,6 +59,10 @@ async def get_status_checks():
 # Include the router in the main app
 app.include_router(api_router)
 
+import push  # noqa: E402  (needs env loaded above)
+push.db = db
+app.include_router(push.router)
+
 
 # Root-level health check for deployment/runtime probes
 @app.get("/health")

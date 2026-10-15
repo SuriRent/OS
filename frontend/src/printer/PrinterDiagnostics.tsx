@@ -14,6 +14,7 @@ import {
   setTextSize,
 } from "@/src/printer/receipt";
 import { BluetoothSection } from "@/src/printer/BluetoothSection";
+import { getDeviceId } from "@/src/push";
 import { makeStyles } from "@/src/theme";
 
 const METHODS: { key: PrintMethod; label: string }[] = [
@@ -30,6 +31,10 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [logs, setLogs] = useState("");
+  const [kioskId, setKioskId] = useState("");
+  useEffect(() => {
+    getDeviceId().then(setKioskId);
+  }, []);
 
   const refreshLogs = useCallback(async () => setLogs(await getPrintLogs()), []);
   useEffect(() => {
@@ -99,6 +104,12 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
       </View>
 
       <BluetoothSection />
+
+      {!!kioskId && (
+        <Text style={styles.label} selectable testID="diag-kiosk-id">
+          Kiosk-ID (pushmeldingen): {kioskId}
+        </Text>
+      )}
 
       <View style={styles.row}>
         <Btn label="Diagnose" testID="diag-run" onPress={() => run(diagnosePrinter)} />

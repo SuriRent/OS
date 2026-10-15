@@ -160,6 +160,8 @@ const F = {
   methode: ["methode", "betaalwijze", "betaalmethode", "method", "paymentMethod", "payment_method"],
   openstaand: ["openstaand", "outstanding", "remaining", "balance", "saldo", "open"],
   opmerking: ["opmerking", "note", "notes", "remark", "comment"],
+  huurderTelefoon: ["huurder_telefoon", "huurderTelefoon", "telefoon_huurder", "telefoonHuurder", "tenant_phone", "tenantPhone", "klant_telefoon", "customer_phone", "customerPhone", "huurder_tel", "mobiel"],
+  medewerker: ["medewerker", "kiosk_medewerker", "kioskMedewerker", "medewerker_naam", "medewerkerNaam", "employee", "employee_name", "employeeName", "cashier", "kassier", "ontvangen_door", "ontvangenDoor", "user_name", "userName"],
 } as const;
 
 function fieldText(v: unknown): string {
@@ -214,12 +216,14 @@ export function receiptHtml(p: ReceiptPayload): string {
     l("HUURDER:"), // 10
     l(v("naam")), // 11
     l(esc(unit)), // 12
+    l(`TEL: ${v("huurderTelefoon")}`), // huurder telefoon
     dash, // 13
     l("OMSCHRIJVING:"), // 14
     l(v("omschrijving")), // 15
     dash, // 16
     lr("BETAALD", v("bedrag"), "big"), // 17
     lr("BETAALWIJZE", v("methode")), // 18
+    lr("MEDEWERKER", v("medewerker")), // kiosk medewerker
     dash, // 19
     lr("Nog openstaand:", v("openstaand")), // 20
     dash, // 21
@@ -276,12 +280,14 @@ function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
     line("HUURDER:"), // 10
     line(v("naam")), // 11
     line(unit), // 12
+    line(`TEL: ${v("huurderTelefoon")}`), // huurder telefoon
     dash, // 13
     line("OMSCHRIJVING:"), // 14
     line(v("omschrijving")), // 15
     dash, // 16
     ...lr("BETAALD", v("bedrag"), true), // 17
     ...lr("BETAALWIJZE", v("methode")), // 18
+    ...lr("MEDEWERKER", v("medewerker")), // kiosk medewerker
     dash, // 19
     ...lr("Nog openstaand:", v("openstaand")), // 20
     dash, // 21

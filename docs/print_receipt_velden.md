@@ -19,7 +19,9 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
     bedrag: "SRD 6.000,00",                           // regel 17 (groot, vet)
     methode: "Contant",                               // regel 18
     openstaand: "SRD 0,00",                           // regel 20
-    opmerking: "Bedankt voor de tijdige betaling"     // regel 23
+    opmerking: "Bedankt voor de tijdige betaling",    // regel 23
+    huurder_telefoon: "+597 8123456",                 // onder appartement → "TEL: ..." (ook: telefoon_huurder, tenant_phone, customer_phone, mobiel)
+    medewerker: "Anita K."                            // onder betaalwijze → "MEDEWERKER ..." (ook: kiosk_medewerker, employee, cashier, ontvangen_door)
   }
 }));
 ```
@@ -39,3 +41,5 @@ Zolang de app op de voorgrond staat, leest de kiosk NFC-tags/kaarten (alle typen
 - `window.SURIRENT_NFC_LAST` = `{ id: "04A1B2C3D4", techs: ["NfcA","MifareClassic"], mifare: "Classic 1024B", records: [{type:"text"|"uri"|<mime>, value:"..."}], text: "<eerste tekstrecord of null>", scannedAt: <ms> }`
 - Event: `window.addEventListener("surirent-nfc", (e) => console.log(e.detail.id, e.detail.text));`
 Mifare Classic sectoren worden niet gelezen (vereist sleutels); alleen ID/type.
+
+Let op: `telefoon` blijft het telefoonnummer van het bedrijf (regel 3). Het nummer van de huurder moet in `huurder_telefoon` (of een van de alternatieven) staan.

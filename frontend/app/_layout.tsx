@@ -26,11 +26,17 @@ if (Platform.OS !== "web") {
   });
 }
 if (Platform.OS === "android") {
-  Notifications.setNotificationChannelAsync("default", {
+  // Same chime as the SuriRent webapp (assets/sounds/surirent_melding.wav).
+  // New channel id: Android does not allow changing the sound of an existing channel.
+  // "meldingen" is also the FCM default channel (app.json expo-notifications defaultChannel),
+  // so background/closed-app notifications use this sound too.
+  Notifications.setNotificationChannelAsync("meldingen", {
     name: "Meldingen",
     importance: Notifications.AndroidImportance.MAX,
-    sound: "default",
+    sound: "surirent_melding.wav",
+    vibrationPattern: [0, 250, 150, 250],
   });
+  Notifications.deleteNotificationChannelAsync("default").catch(() => {});
 }
 
 function openFromNotification(response: Notifications.NotificationResponse | null) {

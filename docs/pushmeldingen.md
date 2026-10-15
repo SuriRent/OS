@@ -59,11 +59,11 @@ Houd de X-Api-Key geheim (alleen server-side).
 
 ## Manier B: rechtstreeks via Firebase (eigen service account van project surirent-b7379)
 Gebruik `window.SURIRENT_FCM_TOKEN` als token. Stuur een **notification**-bericht (geen data-only),
-anders toont Android niets als de app op de achtergrond/gesloten is. Gebruik kanaal `default`:
+anders toont Android niets als de app op de achtergrond/gesloten is. Gebruik kanaal `meldingen` (met het SuriRent-meldingsgeluid):
 ```json
 { "message": { "token": "<FCM-token>",
   "notification": { "title": "Nieuwe betaling", "body": "HUIS 7K heeft SRD 1.500 betaald" },
-  "android": { "priority": "HIGH", "notification": { "channel_id": "default" } },
+  "android": { "priority": "HIGH", "notification": { "channel_id": "meldingen", "sound": "surirent_melding" } },
   "data": { "action_url": "/payments/123" } } }
 ```
 (POST https://fcm.googleapis.com/v1/projects/surirent-b7379/messages:send met OAuth2-token van het service account.)

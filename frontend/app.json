@@ -62,7 +62,11 @@
         "expo-notifications",
         {
           "icon": "./assets/images/adaptive-icon.png",
-          "color": "#FC6201"
+          "color": "#FC6201",
+          "sounds": [
+            "./assets/sounds/surirent_melding.wav"
+          ],
+          "defaultChannel": "meldingen"
         }
       ]
     ],

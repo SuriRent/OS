@@ -26,6 +26,7 @@ import {
   setWebInjector,
 } from "@/src/printer/receipt";
 import { getDeviceId, onFcmToken, onPushUrl } from "@/src/push";
+import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -82,6 +83,16 @@ export default function KioskScreen() {
   useEffect(() => {
     if (kioskId) webRef.current?.injectJavaScript(pushInfoJs);
   }, [kioskId, fcm, pushInfoJs]);
+  // NFC: scanned tags → webapp ("surirent-nfc" event); state for the admin bar.
+  const [nfcOn, setNfcOn] = useState<NfcState>(nfcState());
+  useEffect(
+    () =>
+      subscribeNfc({
+        tag: (t) => webRef.current?.injectJavaScript(nfcTagJs(t)),
+        state: setNfcOn,
+      }),
+    [],
+  );
 
   // Fade the splash out as soon as the page is mostly rendered, so a slow
   // remote site never leaves the user staring at a spinner.
@@ -283,6 +294,15 @@ export default function KioskScreen() {
       {unlocked && !pinVisible && (
         <View style={[styles.unlockedBar, { bottom: insets.bottom + 16 }]} testID="kiosk-unlocked-bar">
           <Text style={styles.unlockedText}>Beheermodus – kiosk ontgrendeld</Text>
+          {nfcOn === "off" && (
+            <Pressable
+              testID="nfc-off-warning"
+              onPress={() => nfc?.openSettings()}
+              style={[styles.resumeButton, { backgroundColor: colors.error }]}
+            >
+              <Text style={[styles.resumeButtonText, { color: colors.onBrandPrimary }]}>NFC uit – aanzetten</Text>
+            </Pressable>
+          )}
           <Pressable
             testID="printer-diag-button"
             onPress={() => setDiagVisible(true)}

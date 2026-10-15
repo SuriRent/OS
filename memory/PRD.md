@@ -100,3 +100,5 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Push sound: webapp chime (triangle E5/A5/E6, from SuriRent bundle function wl) synthesized to assets/sounds/surirent_melding.wav; expo-notifications plugin sounds + defaultChannel 'meldingen'; channel 'meldingen' (MAX, custom sound, vibration) in _layout, old 'default' channel deleted.
 - Admin settings panel (PrinterDiagnostics.tsx) split into tabs: Bon (size, method, Printer controleren) | Bluetooth | Pushmeldingen | NFC | Logboek. Admin bar button renamed 'Instellingen'.
 - Status bar visible: StatusBar style light (was hidden), root paddingTop insets.top.
+
+- Statusbalk volgt automatisch de bovenkleur van de webpagina (kiosk oranje → witte iconen, beheer licht → donkere iconen) via src/kiosk/statusBarColor.ts

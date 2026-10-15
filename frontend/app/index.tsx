@@ -28,6 +28,7 @@ import {
 import { DEVICE_NAME, fcmTokenJs, getDeviceId, onFcmToken, onPushUrl } from "@/src/push";
 import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
+import { STATUSBAR_HOOK_JS, isLightColor, parseStatusBarMessage } from "@/src/kiosk/statusBarColor";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -130,7 +131,14 @@ export default function KioskScreen() {
     return () => setPrintStatusListener(() => {});
   }, []);
 
+  const [pageColor, setPageColor] = useState<string | null>(null);
+
   const onWebMessage = useCallback(async (data: string) => {
+    const barColor = parseStatusBarMessage(data);
+    if (barColor) {
+      setPageColor(barColor);
+      return;
+    }
     const payload = parseReceiptMessage(data);
     if (!payload) return;
     await handleReceipt(payload);
@@ -216,11 +224,17 @@ export default function KioskScreen() {
     await enterKiosk();
   }, [enterKiosk]);
 
+  // Use the page colour only when the web page itself is on screen.
+  const showPageColor = !!pageColor && !overlayMounted && !diagVisible;
+
   // -----------------------------------------------------------------------
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]} testID="kiosk-root">
-      {/* Status bar always visible (time, battery, signal); content starts below it. */}
-      <StatusBar style="light" />
+    <View
+      style={[styles.root, { paddingTop: insets.top }, showPageColor && { backgroundColor: pageColor }]}
+      testID="kiosk-root"
+    >
+      {/* Status bar always visible; its background follows the web page's top colour. */}
+      <StatusBar style={showPageColor && isLightColor(pageColor ?? "") ? "dark" : "light"} />
 
       <WebView
         ref={webRef}
@@ -248,7 +262,7 @@ export default function KioskScreen() {
           if (nativeEvent.progress >= 0.65) hideOverlay();
         }}
         injectedJavaScriptBeforeContentLoaded={idJs + PRINT_HOOK_JS}
-        injectedJavaScript={idJs + PRINT_HOOK_JS}
+        injectedJavaScript={idJs + PRINT_HOOK_JS + STATUSBAR_HOOK_JS}
         onLoadEnd={() => {
           hideOverlay();
           if (kioskId) webRef.current?.injectJavaScript(pushInfoJs);

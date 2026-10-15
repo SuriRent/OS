@@ -85,10 +85,17 @@ export default function KioskScreen() {
   }, [kioskId, fcm, pushInfoJs]);
   // NFC: scanned tags → webapp ("surirent-nfc" event); state for the admin bar.
   const [nfcOn, setNfcOn] = useState<NfcState>(nfcState());
+  const [scanToast, setScanToast] = useState("");
+  const scanTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () =>
       subscribeNfc({
-        tag: (t) => webRef.current?.injectJavaScript(nfcTagJs(t)),
+        tag: (t) => {
+          webRef.current?.injectJavaScript(nfcTagJs(t));
+          setScanToast(`Kaart gescand: ${t.id}`);
+          if (scanTimer.current) clearTimeout(scanTimer.current);
+          scanTimer.current = setTimeout(() => setScanToast(""), 3000);
+        },
         state: setNfcOn,
       }),
     [],
@@ -287,6 +294,17 @@ export default function KioskScreen() {
           ]}
         >
           <Text style={styles.printToastText}>🖨  {printStatus.msg}</Text>
+        </View>
+      )}
+
+      {/* Green confirmation after a successful NFC scan. */}
+      {!!scanToast && (
+        <View
+          testID="nfc-scan-toast"
+          pointerEvents="none"
+          style={[styles.printToast, { top: insets.top + 12, backgroundColor: colors.success }]}
+        >
+          <Text style={styles.printToastText}>✓  {scanToast}</Text>
         </View>
       )}
 

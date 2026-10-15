@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
@@ -43,6 +45,16 @@ class KioskNfcModule : Module() {
     Events("onTag", "onStateChange")
 
     Function("isSupported") { adapter != null }
+    // Short, clear confirmation beep (no audio asset needed).
+    Function("beep") {
+      try {
+        val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
+        tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tg.release() }, 400)
+      } catch (e: Exception) {
+        Log.w(TAG, "beep mislukt", e)
+      }
+    }
     Function("isEnabled") { adapter?.isEnabled == true }
     Function("openSettings") {
       val action = if (Build.VERSION.SDK_INT >= 16) Settings.ACTION_NFC_SETTINGS else Settings.ACTION_WIRELESS_SETTINGS

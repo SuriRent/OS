@@ -9,6 +9,7 @@ export type NfcTag = { id: string; techs: string[]; mifare?: string; records?: N
 type Sub = { remove(): void };
 type NfcNative = {
   isSupported(): boolean;
+  beep(): void;
   isEnabled(): boolean;
   openSettings(): void;
   start(): void;
@@ -35,6 +36,7 @@ export function subscribeNfc(l: Listener): () => void {
 if (nfc) {
   nfc.addListener("onTag", (t) => {
     lastTag = t;
+    nfc.beep();
     plog(`NFC: tag ${t.id} ${t.mifare ?? ""} ${t.techs.join(",")} records=${t.records?.length ?? 0}`);
     listeners.forEach((l) => l.tag?.(t));
   });

@@ -24,26 +24,98 @@ export function getDeviceId(): Promise<string> {
   return deviceId;
 }
 
+// Last registration state, shown in Bon-instellingen.
+export type PushStatus = { step: string; ok: boolean; at: string; token?: string };
+let pushStatus: PushStatus = { step: "Nog niet gestart", ok: false, at: "" };
+export const getPushStatus = () => pushStatus;
+function setStatus(step: string, ok: boolean, token?: string) {
+  pushStatus = { step, ok, at: new Date().toTimeString().slice(0, 8), token: token ?? pushStatus.token };
+  plog(`Push: ${step}`);
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let attempt = 0;
+
 /** Ask permission, get the native FCM token and register it. Runs on every app open. */
-export async function registerForPush(): Promise<void> {
-  if (Platform.OS === "web") return;
+export async function registerForPush(): Promise<boolean> {
+  if (Platform.OS === "web") return false;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  const ok = await doRegister();
+  // Retry on failure (network not up yet at boot etc.): 30s, 2m, 5m, then every 15m.
+  if (!ok) {
+    const delays = [30, 120, 300, 900];
+    const s = delays[Math.min(attempt, delays.length - 1)];
+    attempt++;
+    plog(`Push: nieuwe poging over ${s}s`);
+    retryTimer = setTimeout(registerForPush, s * 1000);
+  } else {
+    attempt = 0;
+  }
+  return ok;
+}
+
+async function doRegister(): Promise<boolean> {
   try {
-    const { status } = await Notifications.requestPermissionsAsync();
+    setStatus(`Backend: ${BACKEND || "ONTBREEKT (EXPO_PUBLIC_BACKEND_URL leeg)"}`, !!BACKEND);
+    if (!BACKEND) return false;
+    const perm = await Notifications.getPermissionsAsync();
+    plog(`Push: toestemming nu=${perm.status} canAskAgain=${perm.canAskAgain}`);
+    const { status } = perm.status === "granted" ? perm : await Notifications.requestPermissionsAsync();
     if (status !== "granted") {
-      plog(`Push: geen toestemming (${status})`);
-      return;
+      setStatus(`Geen toestemming voor meldingen (${status})`, false);
+      return false;
     }
-    const token = await Notifications.getDevicePushTokenAsync();
+    let token: string;
+    try {
+      token = (await Notifications.getDevicePushTokenAsync()).data as string;
+    } catch (e) {
+      // Usually: google-services.json missing in the build / no Google Play services.
+      setStatus(`FCM-token ophalen mislukt: ${e instanceof Error ? e.message : e}`, false);
+      return false;
+    }
+    const short = `${String(token).slice(0, 12)}…(${String(token).length})`;
+    plog(`Push: FCM-token ${short}`);
     const id = await getDeviceId();
     const res = await fetch(`${BACKEND}/api/register-push`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: id, platform: Platform.OS, device_token: token.data }),
+      body: JSON.stringify({ user_id: id, platform: Platform.OS, device_token: token }),
     });
-    plog(`Push: geregistreerd als ${id} (HTTP ${res.status})`);
+    const text = await res.text();
+    if (!res.ok) {
+      setStatus(`Registratie bij backend mislukt: HTTP ${res.status} ${text.slice(0, 200)}`, false, short);
+      return false;
+    }
+    setStatus(`Geregistreerd als ${id} (HTTP ${res.status})`, true, short);
+    return true;
   } catch (e) {
-    plog(`Push: registratie mislukt: ${e}`);
+    setStatus(`Registratie mislukt: ${e instanceof Error ? e.message : e}`, false);
+    return false;
   }
+}
+
+/** Ask the backend to send a test notification to this kiosk. Returns a result text. */
+export async function sendTestPush(): Promise<string> {
+  if (!BACKEND) return "EXPO_PUBLIC_BACKEND_URL ontbreekt in deze build";
+  try {
+    const res = await fetch(`${BACKEND}/api/push/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: await getDeviceId() }),
+    });
+    const text = await res.text();
+    plog(`Push: testmelding HTTP ${res.status} ${text.slice(0, 200)}`);
+    return res.ok ? "Testmelding verstuurd. Binnen enkele seconden zou hij moeten verschijnen." : `Fout: HTTP ${res.status} ${text.slice(0, 200)}`;
+  } catch (e) {
+    plog(`Push: testmelding mislukt: ${e}`);
+    return `Fout: ${e instanceof Error ? e.message : e}`;
+  }
+}
+
+// Log incoming notifications (foreground) so the log shows they arrived.
+if (Platform.OS !== "web") {
+  Notifications.addNotificationReceivedListener((n) => plog(`Push: ontvangen "${n.request.content.title}"`));
 }
 
 /** Weekly reminder when notifications are blocked, with a settings shortcut. */

@@ -14,6 +14,7 @@ import {
   setTextSize,
 } from "@/src/printer/receipt";
 import { BluetoothSection } from "@/src/printer/BluetoothSection";
+import { PushSection } from "@/src/printer/PushSection";
 import { getDeviceId } from "@/src/push";
 import { makeStyles } from "@/src/theme";
 
@@ -105,11 +106,7 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
 
       <BluetoothSection />
 
-      {!!kioskId && (
-        <Text style={styles.label} selectable testID="diag-kiosk-id">
-          Kiosk-ID (pushmeldingen): {kioskId}
-        </Text>
-      )}
+      <PushSection kioskId={kioskId} onDone={refreshLogs} />
 
       <View style={styles.row}>
         <Btn label="Diagnose" testID="diag-run" onPress={() => run(diagnosePrinter)} />

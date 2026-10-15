@@ -18,7 +18,7 @@ type KtpNative = {
 };
 const ktp = Platform.OS === "android" ? requireOptionalNativeModule<KtpNative>("KtpPrinter") : null;
 const KTP_GRAY = 500; // print density 50-500
-const KTP_COLS = { normal: 32, large: 16 }; // characters per 58mm line
+const KTP_COLS = 32; // characters per 58mm line (printer font)
 
 // ---- Print log (JS side; native log via ktp.getLogs) -----------------------
 const jsLogs: string[] = [];
@@ -85,7 +85,7 @@ export async function setTextSize(px: number) {
   await storage.setItem(SIZE_KEY, px);
 }
 // Characters per line: monospace glyph ≈ 0.6 × text height.
-const colsFor = (px: number) => (px ? Math.floor(384 / (px * 0.6)) : KTP_COLS.normal);
+const colsFor = (px: number) => (px ? Math.floor(384 / (px * 0.6)) : KTP_COLS);
 
 /**
  * Receipt printing for the SuriRent kiosk APK.
@@ -252,23 +252,24 @@ ${body}
 /** The same 26-line receipt as text lines (KT-V520 + Bluetooth ESC/POS). */
 function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
   const N = 8; // = KtpPrinter.FONT_NORMAL
-  const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size)
-  const bigCols = cols === KTP_COLS.normal ? KTP_COLS.large : Math.floor(cols / 1.4);
+  const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size), company name only
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
   const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
   const line = (text: string, align: KtpLine["align"] = "left", bold = false, size = N): KtpLine => ({ text, size, bold, align });
   const dash = line("-".repeat(cols));
   // Label left + value right on one line (value on its own line if too long).
-  const lr = (label: string, value: string, big = false): KtpLine[] => {
-    const n = big ? bigCols : cols;
-    const gap = n - label.length - value.length;
-    if (gap >= 1) return [line(label + " ".repeat(gap) + value, "left", big, big ? L : N)];
-    return [line(label), line(value, "right", big, big ? L : N)];
+  const lr = (label: string, value: string): KtpLine[] => {
+    const gap = cols - label.length - value.length;
+    if (gap >= 1) return [line(label + " ".repeat(gap) + value)];
+    return [line(label), line(value, "right")];
   };
+  // Label + value, both left aligned (value on the next line if it doesn't fit).
+  const ll = (label: string, value: string): KtpLine[] =>
+    label.length + 1 + value.length <= cols ? [line(`${label} ${value}`)] : [line(label), line(value)];
   const nr = v("kwitantie");
   return [
-    line(v("bedrijfsnaam"), "center", true), // 1
+    line(v("bedrijfsnaam"), "center", true, L), // 1 (only large line)
     line(v("adres"), "center"), // 2
     line(`TEL: ${v("telefoon")}`, "center"), // 3
     dash, // 4
@@ -285,11 +286,12 @@ function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
     line("OMSCHRIJVING:"), // 14
     line(v("omschrijving")), // 15
     dash, // 16
-    ...lr("BETAALD", v("bedrag"), true), // 17
+    ...ll("BETAALD:", v("bedrag")), // 17
     ...lr("BETAALWIJZE", v("methode")), // 18
-    ...lr("MEDEWERKER", v("medewerker")), // kiosk medewerker
+    line("Ontvangen door:"), // kiosk medewerker
+    line(v("medewerker")),
     dash, // 19
-    ...lr("Nog openstaand:", v("openstaand")), // 20
+    ...ll("Nog openstaand:", v("openstaand")), // 20
     dash, // 21
     line("OPMERKING:"), // 22
     line(v("opmerking")), // 23

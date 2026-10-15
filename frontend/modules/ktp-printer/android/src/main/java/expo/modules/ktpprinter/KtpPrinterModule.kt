@@ -302,7 +302,14 @@ class KtpPrinterModule : Module() {
         parts.forEach { p.prnBitmap(it) }
         log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${fontPx}px, ${parts.size} delen), prnStart()")
       } else {
-        lines.forEach { p.prnStr((it["text"]?.toString() ?: "") + "\n") }
+        // Printer font; only the large line (company name) as a bitmap.
+        lines.forEach {
+          if ((it["size"] as? Number)?.toInt() == PrinterConstant.FontSize.LARGE) {
+            renderBitmaps(listOf(it), 24).forEach { b -> p.prnBitmap(b) }
+          } else {
+            p.prnStr((it["text"]?.toString() ?: "") + "\n")
+          }
+        }
         log('I', "printLabel: ${lines.size} regels via prnStr, prnStart()")
       }
       val start = System.currentTimeMillis()

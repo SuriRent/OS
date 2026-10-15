@@ -311,7 +311,6 @@ export default function KioskScreen() {
       {/* Small banner shown after an admin unlocks the kiosk. */}
       {unlocked && !pinVisible && (
         <View style={[styles.unlockedBar, { bottom: insets.bottom + 16 }]} testID="kiosk-unlocked-bar">
-          <Text style={styles.unlockedText}>Beheermodus – kiosk ontgrendeld</Text>
           {nfcOn === "off" && (
             <Pressable
               testID="nfc-off-warning"
@@ -473,19 +472,13 @@ const useStyles = makeStyles((colors) => ({
     right: 16,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "center",
     backgroundColor: colors.surfaceSecondary,
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderWidth: 1,
     borderColor: colors.border,
-  },
-  unlockedText: {
-    color: colors.onSurfaceSecondary,
-    fontSize: 14,
-    fontWeight: "600",
-    flexShrink: 1,
   },
   resumeButton: {
     backgroundColor: colors.brandPrimary,

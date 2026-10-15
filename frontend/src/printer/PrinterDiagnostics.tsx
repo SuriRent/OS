@@ -25,12 +25,12 @@ const METHODS: { key: PrintMethod; label: string }[] = [
 ];
 
 type Tab = "bon" | "bt" | "push" | "nfc" | "log";
-const TABS: { key: Tab; label: string; title: string }[] = [
-  { key: "bon", label: "Bon", title: "Bon-instellingen" },
-  { key: "bt", label: "Bluetooth", title: "Bluetooth printer" },
-  { key: "push", label: "Pushmeldingen", title: "Pushmeldingen" },
-  { key: "nfc", label: "NFC", title: "NFC" },
-  { key: "log", label: "Logboek", title: "Logboek" },
+const TABS: { key: Tab; label: string }[] = [
+  { key: "bon", label: "Bon" },
+  { key: "bt", label: "Bluetooth" },
+  { key: "push", label: "Pushmeldingen" },
+  { key: "nfc", label: "NFC" },
+  { key: "log", label: "Logboek" },
 ];
 
 /** Admin settings, one tab per topic: receipt, Bluetooth printer, push, NFC, log. */
@@ -106,7 +106,7 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 12 }]} testID="printer-diagnostics">
       <View style={styles.header}>
-        <Text style={styles.title}>{TABS.find((t) => t.key === tab)?.title}</Text>
+        <Text style={styles.title}>Instellingen</Text>
         <Pressable onPress={onClose} style={styles.closeBtn} testID="diag-close">
           <Text style={styles.closeText}>Sluiten</Text>
         </Pressable>

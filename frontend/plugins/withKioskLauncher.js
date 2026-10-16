@@ -84,6 +84,43 @@ function addHomeLauncherIntent(mainActivity) {
   }
 }
 
+// NFC: the APK handles every tag (any page, also when reader mode was lost),
+// so Android never shows "no supported app for this NFC tag".
+// Tags arrive via onNewIntent (singleTask) in modules/kiosk-nfc.
+const NFC_ACTIONS = [
+  "android.nfc.action.NDEF_DISCOVERED",
+  "android.nfc.action.TECH_DISCOVERED",
+  "android.nfc.action.TAG_DISCOVERED",
+];
+
+function addNfcIntents(mainActivity) {
+  const filters = (mainActivity["intent-filter"] = mainActivity["intent-filter"] || []);
+  for (const action of NFC_ACTIONS) {
+    const exists = filters.some((f) => (f.action || []).some((a) => a.$ && a.$["android:name"] === action));
+    if (exists) continue;
+    const filter = {
+      action: [{ $: { "android:name": action } }],
+      category: [{ $: { "android:name": "android.intent.category.DEFAULT" } }],
+    };
+    // NDEF tags with any content: one filter for mime types (text etc.), one for URLs.
+    if (action.endsWith("NDEF_DISCOVERED")) {
+      filter.data = [{ $: { "android:mimeType": "*/*" } }];
+      filters.push({
+        action: filter.action,
+        category: filter.category,
+        data: ["http", "https"].map((s) => ({ $: { "android:scheme": s } })),
+      });
+    }
+    filters.push(filter);
+  }
+  mainActivity["meta-data"] = mainActivity["meta-data"] || [];
+  if (!mainActivity["meta-data"].some((m) => m.$["android:name"] === "android.nfc.action.TECH_DISCOVERED")) {
+    mainActivity["meta-data"].push({
+      $: { "android:name": "android.nfc.action.TECH_DISCOVERED", "android:resource": "@xml/nfc_tech_filter" },
+    });
+  }
+}
+
 const withKioskLauncher = (config) => {
   // 1. Runtime + install permissions the kiosk relies on.
   config = withPermissions(config, [
@@ -107,6 +144,7 @@ const withKioskLauncher = (config) => {
     const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(manifest);
 
     addHomeLauncherIntent(mainActivity);
+    addNfcIntents(mainActivity);
 
     // Keep a single kiosk task; Home button re-focuses the running instance.
     mainActivity.$["android:launchMode"] = "singleTask";

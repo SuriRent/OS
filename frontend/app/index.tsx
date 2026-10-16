@@ -276,8 +276,12 @@ export default function KioskScreen() {
           hideOverlay();
           if (kioskId) webRef.current?.injectJavaScript(pushInfoJs);
           resendPaperStatus();
+          // Re-assert NFC reader mode on every page (kiosk, /huurder, ...).
+          nfc?.start();
         }}
         onMessage={({ nativeEvent }) => onWebMessage(nativeEvent.data)}
+        // SPA route changes (e.g. /huurder) don't fire onLoadEnd: re-assert NFC there too.
+        onNavigationStateChange={() => nfc?.start()}
         pullToRefreshEnabled={false}
         bounces={false}
         overScrollMode="never"

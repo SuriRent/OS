@@ -22,6 +22,11 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.nio.charset.Charset
 
 private const val TAG = "KioskNfc"
+private val NFC_INTENT_ACTIONS = setOf(
+  NfcAdapter.ACTION_NDEF_DISCOVERED,
+  NfcAdapter.ACTION_TECH_DISCOVERED,
+  NfcAdapter.ACTION_TAG_DISCOVERED,
+)
 
 /**
  * NFC for the kiosk: reader mode while the app is in the foreground (all tag
@@ -72,6 +77,10 @@ class KioskNfcModule : Module() {
       listening = false
       disableReader()
     }
+
+    // Fallback when reader mode is not active: the tag reaches MainActivity
+    // via its NFC intent filters (singleTask → onNewIntent).
+    OnNewIntent { intent -> handleNfcIntent(intent) }
 
     OnActivityEntersForeground {
       foreground = true
@@ -134,6 +143,19 @@ class KioskNfcModule : Module() {
         // activity not resumed
       }
     }
+  }
+
+  private fun handleNfcIntent(intent: Intent) {
+    if (intent.action !in NFC_INTENT_ACTIONS) return
+    val tag: Tag? = if (Build.VERSION.SDK_INT >= 33) {
+      intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+    } else {
+      @Suppress("DEPRECATION") intent.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+    }
+    Log.i(TAG, "NFC via intent ${intent.action}")
+    tag?.let { onTag(it) }
+    // Reader mode was apparently off: switch it back on.
+    enableReader()
   }
 
   private fun onTag(tag: Tag) {

@@ -234,21 +234,16 @@ export default function KioskScreen() {
     <View
       style={[
         styles.root,
-        { paddingTop: insets.top, paddingBottom: insets.bottom },
+        { paddingTop: insets.top },
         page && { backgroundColor: page.top },
       ]}
       testID="kiosk-root"
     >
       {/* Status bar always visible; its background follows the web page's top colour. */}
       <StatusBar style={page && isLightColor(page.top) ? "dark" : "light"} />
-      {/* Navigation bar follows the web page's bottom colour (dark buttons on light pages). */}
+      {/* The page runs behind the transparent navigation bar (the webapp pads its own menu bar);
+          button colour follows the page's bottom colour. */}
       <NavigationBar style={page && isLightColor(page.bottom) ? "dark" : "light"} />
-      {page && (
-        <View
-          pointerEvents="none"
-          style={[styles.navBarFill, { height: insets.bottom, backgroundColor: page.bottom }]}
-        />
-      )}
 
       <WebView
         ref={webRef}
@@ -432,12 +427,6 @@ const useStyles = makeStyles((colors) => ({
   root: {
     flex: 1,
     backgroundColor: colors.surface,
-  },
-  navBarFill: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
   },
   webview: {
     flex: 1,

@@ -12,6 +12,7 @@ type KtpNative = {
   FONT_LARGE: number; // 16
   bindServer(): Promise<boolean>;
   printReceipt(lines: KtpLine[], gray: number, fontPx: number): Promise<boolean>;
+  paperStatus(): Promise<string>; // "ok" | "empty" | "" (other printer state)
   diagnose(): Promise<Record<string, unknown>>;
   getLogs(): Promise<string[]>;
   clearLogs(): Promise<void>;
@@ -330,6 +331,43 @@ function bindKtp(): Promise<boolean> {
 // Connect at app start so the first receipt prints quickly.
 bindKtp();
 
+// ---- Paper status → webapp: window.onKtpPaperStatus('ok' | 'low' | 'empty') ----
+// The KTPsdk only reports NORMAL / NOPAPER (no "near end"), so in practice "ok" or "empty".
+const PAPER_POLL_MS = 30000;
+let ktpPrinting = false;
+let paperStatus = "";
+
+function sendPaperStatus() {
+  if (!paperStatus) return;
+  inject(`if(typeof window.onKtpPaperStatus==="function"){window.onKtpPaperStatus('${paperStatus}');}true;`);
+}
+
+/** Read the KT-V520 paper status; tells the webapp when it changed. */
+export async function checkPaper(): Promise<string> {
+  if (!ktp || ktpPrinting || !(await bindKtp())) return paperStatus;
+  try {
+    const s = await withTimeout(ktp.paperStatus(), 5000, "paperStatus");
+    if ((s === "ok" || s === "low" || s === "empty") && s !== paperStatus) {
+      plog(`Papierstatus: ${s}`);
+      paperStatus = s;
+      sendPaperStatus();
+    }
+  } catch (e) {
+    plog(`Papierstatus fout: ${e instanceof Error ? e.message : e}`);
+  }
+  return paperStatus;
+}
+
+/** Re-send the last known status (after a page (re)load in the WebView). */
+export function resendPaperStatus() {
+  sendPaperStatus();
+}
+
+if (ktp) {
+  checkPaper();
+  setInterval(checkPaper, PAPER_POLL_MS);
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([
     p,
@@ -347,6 +385,7 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
     const lines = receiptLines(p, cols, Math.floor(cols * 0.75));
     plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
+    ktpPrinting = true;
     await withTimeout(ktp.printReceipt(lines, KTP_GRAY, fontPx), 30000, "print");
     plog(`KT-V520 klaar na ${Date.now() - t}ms`);
     return "";
@@ -355,6 +394,9 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
     const err = e instanceof Error ? e.message : String(e);
     plog(`KT-V520 fout: ${err}`);
     return err;
+  } finally {
+    ktpPrinting = false;
+    checkPaper();
   }
 }
 

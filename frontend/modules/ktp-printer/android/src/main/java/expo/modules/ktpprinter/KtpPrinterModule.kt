@@ -86,11 +86,37 @@ class KtpPrinterModule : Module() {
       printLabel(lines, gray, fontPx, promise)
     }
 
+    // Paper status for the webapp: "ok" | "empty" | "" (other state / not bound).
+    // The SDK has no "near end" state (only NORMAL / NOPAPER).
+    AsyncFunction("paperStatus") { paperStatus() }
+
     AsyncFunction("diagnose") { diagnose() }
     AsyncFunction("getLogs") { synchronized(logs) { logs.toList() } }
     AsyncFunction("clearLogs") { synchronized(logs) { logs.clear() } }
 
     OnDestroy { unbind() }
+  }
+
+  private fun paperStatus(): String {
+    val p = printer ?: return ""
+    return try {
+      try {
+        p.paperDetect()
+      } catch (e: Exception) {
+        // not supported on every firmware; getPrinterState still works
+      }
+      when (val state = p.printerState) {
+        PrinterConstant.PrinterState.PRINTER_STATE_NORMAL -> "ok"
+        PrinterConstant.PrinterState.PRINTER_STATE_NOPAPER -> "empty"
+        else -> {
+          log('W', "paperStatus: printerstatus ${stateName(state)}")
+          ""
+        }
+      }
+    } catch (e: Exception) {
+      log('E', "paperStatus mislukt", e)
+      ""
+    }
   }
 
   // ---- Diagnose ------------------------------------------------------------

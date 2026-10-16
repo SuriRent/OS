@@ -23,6 +23,7 @@ import {
   PRINT_HOOK_JS,
   handleReceipt,
   parseReceiptMessage,
+  resendPaperStatus,
   setPrintStatusListener,
   setWebInjector,
 } from "@/src/printer/receipt";
@@ -279,6 +280,7 @@ export default function KioskScreen() {
         onLoadEnd={() => {
           hideOverlay();
           if (kioskId) webRef.current?.injectJavaScript(pushInfoJs);
+          resendPaperStatus();
         }}
         onMessage={({ nativeEvent }) => onWebMessage(nativeEvent.data)}
         pullToRefreshEnabled={false}

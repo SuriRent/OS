@@ -104,3 +104,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Statusbalk volgt automatisch de bovenkleur van de webpagina (kiosk oranje → witte iconen, beheer licht → donkere iconen) via src/kiosk/statusBarColor.ts
 - Android-navigatiebalk volgt de onderkleur van de webpagina (expo-navigation-bar, knopkleur licht/donker automatisch)
 - Bon: regels "BETAALD" en "Nog openstaand" vetgedrukt en iets groter (KT-V520 bitmap 26px / BT dubbele hoogte / HTML 10pt)
+- Papierstatus KT-V520 → webapp via window.onKtpPaperStatus(ok|low|empty) (poll 30s, na print, na paginalading). Docs: docs/papierstatus_instructies.md

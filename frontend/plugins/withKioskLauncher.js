@@ -94,6 +94,11 @@ const withKioskLauncher = (config) => {
     "android.permission.RECORD_AUDIO",
     "android.permission.MODIFY_AUDIO_SETTINGS",
     "android.permission.RECEIVE_BOOT_COMPLETED",
+    // Bluetooth printers (BLUETOOTH_CONNECT is also requested at runtime on Android 12+).
+    "android.permission.BLUETOOTH",
+    "android.permission.BLUETOOTH_ADMIN",
+    "android.permission.BLUETOOTH_CONNECT",
+    "android.permission.BLUETOOTH_SCAN",
   ]);
 
   // 2. Turn MainActivity into a HOME launcher.

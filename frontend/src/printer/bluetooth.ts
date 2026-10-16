@@ -63,6 +63,15 @@ export async function requestBtPermission(): Promise<PermState> {
   return vals.includes(PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ? "blocked" : "denied";
 }
 
+/** Android 12+: ask for BLUETOOTH_CONNECT at the moment of printing (if not granted yet). */
+async function ensureConnectPermission(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  if (Number(Platform.Version) < 31) return true; // install-time BLUETOOTH permission
+  const P = PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT;
+  if (await PermissionsAndroid.check(P)) return true;
+  return (await PermissionsAndroid.request(P)) === PermissionsAndroid.RESULTS.GRANTED;
+}
+
 // ---- Printing ------------------------------------------------------------
 /** Word-wrap lines to the printer width (ESC/POS printers break mid-word). */
 export function wrapLines(lines: BtLine[], cols: number, bigCols: number): BtLine[] {
@@ -86,7 +95,7 @@ export async function printOnBt(lines: BtLine[], scale: number): Promise<string>
   if (!bt) return "Bluetooth printermodule ontbreekt in deze app-build";
   if (!selected) return "Geen Bluetooth printer gekoppeld";
   if (!bt.isEnabled()) return "Bluetooth staat uit";
-  if (!(await checkBtPermission())) return "Geen toestemming voor Bluetooth";
+  if (!(await ensureConnectPermission())) return "Geen toestemming voor Bluetooth (sta 'Apparaten in de buurt' toe in Instellingen)";
   try {
     await bt.print(selected.address, lines, scale);
     return "";

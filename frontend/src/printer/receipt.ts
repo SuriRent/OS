@@ -436,6 +436,7 @@ export function testBtPrint(): Promise<string> {
  */
 export const PRINT_HOOK_JS = `(function(){
   // Tell the SuriRent webapp it runs inside the KT-V520 kiosk APK.
+  window.__SURIRENT_KTP__ = true;
   window.SURIRENT_KTP = true;
   if (window.__kioskPrintHook) return; window.__kioskPrintHook = true;
   var re = /\\/payments\\/([^/?#]+)\\/print\\.html/;

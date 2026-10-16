@@ -223,15 +223,22 @@ class BtPrinterModule : Module() {
       else -> 0x00
     }
     lines.forEach { l ->
-      val big = (l["size"] as? Number)?.toInt() == 16
+      val size = (l["size"] as? Number)?.toInt()
+      val big = size == 16
+      val medium = size == 12 // bold + double height (Betaald / Nog openstaand)
       val align = when (l["align"]) {
         "center" -> 1
         "right" -> 2
         else -> 0
       }
       out.write(byteArrayOf(0x1B, 0x61, align.toByte())) // ESC a n
-      out.write(byteArrayOf(0x1B, 0x45, (if (l["bold"] == true || big) 1 else 0).toByte())) // ESC E n
-      out.write(byteArrayOf(0x1D, 0x21, (if (big) 0x11 else base).toByte())) // GS ! n
+      out.write(byteArrayOf(0x1B, 0x45, (if (l["bold"] == true || big || medium) 1 else 0).toByte())) // ESC E n
+      val mode = when {
+        big -> 0x11
+        medium -> base or 0x01 // at least double height
+        else -> base
+      }
+      out.write(byteArrayOf(0x1D, 0x21, mode.toByte())) // GS ! n
       out.write((l["text"]?.toString() ?: "").toByteArray(cs))
       out.write(0x0A)
     }

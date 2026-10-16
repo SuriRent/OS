@@ -37,6 +37,7 @@ private val SERVICE_ACTIONS = listOf(
 )
 private const val BIND_TIMEOUT_MS = 4000L
 private const val MAX_LOGS = 400
+private const val FONT_MEDIUM = 12 // bold, slightly larger lines (Betaald / Nog openstaand)
 
 /** KingTop KT-V520 built-in printer (KTPsdk.aar, AIDL print service). */
 class KtpPrinterModule : Module() {
@@ -302,10 +303,13 @@ class KtpPrinterModule : Module() {
         parts.forEach { p.prnBitmap(it) }
         log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${fontPx}px, ${parts.size} delen), prnStart()")
       } else {
-        // Printer font; only the large line (company name) as a bitmap.
+        // Printer font; large (company name) and medium lines as a bitmap.
         lines.forEach {
-          if ((it["size"] as? Number)?.toInt() == PrinterConstant.FontSize.LARGE) {
+          val size = (it["size"] as? Number)?.toInt()
+          if (size == PrinterConstant.FontSize.LARGE) {
             renderBitmaps(listOf(it), 24).forEach { b -> p.prnBitmap(b) }
+          } else if (size == FONT_MEDIUM) {
+            renderBitmaps(listOf(it), 26, 1f).forEach { b -> p.prnBitmap(b) }
           } else {
             p.prnStr((it["text"]?.toString() ?: "") + "\n")
           }
@@ -326,16 +330,22 @@ class KtpPrinterModule : Module() {
 
   // Draw the receipt lines (monospace, black on white) at 384 dots (58mm),
   // split into parts so each bitmap stays well below the binder limit.
-  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int): List<Bitmap> {
+  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int, mediumScale: Float = 1.3f): List<Bitmap> {
     val width = 384
     val rows = mutableListOf<Triple<String, Paint, String>>()
     lines.forEach { l ->
-      val big = (l["size"] as? Number)?.toInt() == PrinterConstant.FontSize.LARGE
+      val size = (l["size"] as? Number)?.toInt()
+      val big = size == PrinterConstant.FontSize.LARGE
+      val medium = size == FONT_MEDIUM
       val paint = Paint().apply {
         color = Color.BLACK
         isAntiAlias = false
-        typeface = Typeface.create(Typeface.MONOSPACE, if (l["bold"] == true || big) Typeface.BOLD else Typeface.NORMAL)
-        textSize = if (big) fontPx * 1.4f else fontPx.toFloat()
+        typeface = Typeface.create(Typeface.MONOSPACE, if (l["bold"] == true || big || medium) Typeface.BOLD else Typeface.NORMAL)
+        textSize = when {
+          big -> fontPx * 1.4f
+          medium -> fontPx * mediumScale
+          else -> fontPx.toFloat()
+        }
       }
       val align = l["align"]?.toString() ?: "left"
       var text = l["text"]?.toString() ?: ""

@@ -221,11 +221,11 @@ export function receiptHtml(p: ReceiptPayload): string {
     l("OMSCHRIJVING:"), // 14
     l(v("omschrijving")), // 15
     dash, // 16
-    lr("BETAALD", v("bedrag"), "big"), // 17
+    lr("BETAALD", v("bedrag"), "mid"), // 17
     lr("BETAALWIJZE", v("methode")), // 18
     lr("MEDEWERKER", v("medewerker")), // kiosk medewerker
     dash, // 19
-    lr("Nog openstaand:", v("openstaand")), // 20
+    lr("Nog openstaand:", v("openstaand"), "mid"), // 20
     dash, // 21
     l("OPMERKING:"), // 22
     l(v("opmerking")), // 23
@@ -243,15 +243,17 @@ div { white-space: pre-wrap; word-break: break-word; }
 .dash { border-top: 1px dashed #000; margin: 3px 0; height: 0; }
 .lr { display: flex; justify-content: space-between; gap: 6px; }
 .lr .v { text-align: right; }
-.big .v { font-size: 13pt; font-weight: 700; }
+.mid { font-size: 10pt; font-weight: 700; }
 </style></head><body>
 ${body}
 </body></html>`;
 }
 
 /** The same 26-line receipt as text lines (KT-V520 + Bluetooth ESC/POS). */
-function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
+// medCols: characters per line for the bold, slightly larger lines (Betaald / Nog openstaand).
+function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[] {
   const N = 8; // = KtpPrinter.FONT_NORMAL
+  const M = 12; // medium: bold + slightly larger (KT-V520 bitmap, Bluetooth double height)
   const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size), company name only
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
@@ -267,6 +269,11 @@ function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
   // Label + value, both left aligned (value on the next line if it doesn't fit).
   const ll = (label: string, value: string): KtpLine[] =>
     label.length + 1 + value.length <= cols ? [line(`${label} ${value}`)] : [line(label), line(value)];
+  // Same, bold and slightly larger.
+  const llMed = (label: string, value: string): KtpLine[] =>
+    label.length + 1 + value.length <= medCols
+      ? [line(`${label} ${value}`, "left", true, M)]
+      : [line(label, "left", true, M), line(value, "left", true, M)];
   const nr = v("kwitantie");
   return [
     line(v("bedrijfsnaam"), "center", true, L), // 1 (only large line)
@@ -286,12 +293,12 @@ function receiptLines(p: ReceiptPayload, cols: number): KtpLine[] {
     line("OMSCHRIJVING:"), // 14
     line(v("omschrijving")), // 15
     dash, // 16
-    ...ll("BETAALD:", v("bedrag")), // 17
+    ...llMed("BETAALD:", v("bedrag")), // 17
     ...lr("BETAALWIJZE", v("methode")), // 18
     line("Ontvangen door:"), // kiosk medewerker
     line(v("medewerker")),
     dash, // 19
-    ...ll("Nog openstaand:", v("openstaand")), // 20
+    ...llMed("Nog openstaand:", v("openstaand")), // 20
     dash, // 21
     line("OPMERKING:"), // 22
     line(v("opmerking")), // 23
@@ -336,7 +343,8 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
   if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
   try {
     const fontPx = textSizePx;
-    const lines = receiptLines(p, colsFor(fontPx));
+    const cols = colsFor(fontPx);
+    const lines = receiptLines(p, cols, Math.floor(cols * 0.75));
     plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
     await withTimeout(ktp.printReceipt(lines, KTP_GRAY, fontPx), 30000, "print");

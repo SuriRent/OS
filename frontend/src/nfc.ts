@@ -51,5 +51,7 @@ if (nfc) {
 /** JS injected into the WebView for a scanned tag: global + "surirent-nfc" event. */
 export function nfcTagJs(t: NfcTag): string {
   const detail = JSON.stringify({ ...t, text: t.records?.find((r) => r.type === "text")?.value ?? null, scannedAt: Date.now() });
-  return `window.SURIRENT_NFC_LAST=${detail};try{window.dispatchEvent(new CustomEvent("surirent-nfc",{detail:window.SURIRENT_NFC_LAST}));}catch(e){}true;`;
+  // window.onNfcTag('04EC8542CA2290'): hex ID, same for every tag type (NfcA, MifareUltralight, ...).
+  const onTag = `try{if(typeof window.onNfcTag==="function"){window.onNfcTag(${JSON.stringify(t.id)});}}catch(e){}`;
+  return `window.SURIRENT_NFC_LAST=${detail};${onTag}try{window.dispatchEvent(new CustomEvent("surirent-nfc",{detail:window.SURIRENT_NFC_LAST}));}catch(e){}true;`;
 }

@@ -69,3 +69,6 @@ Route::middleware('auth')->post('/api/huurders/{huurder}/kaart', function (Reque
 
 ## Testen zonder kaart
 In de browserconsole: `surirentNfcTest("04A1B2C3D4")`.
+
+## window.onNfcTag
+Na elke scan roept de APK ook aan: `window.onNfcTag("04EC8542CA2290")` (hex-ID, hoofdletters, alle tagtypen). Alleen als de functie bestaat.

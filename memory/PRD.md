@@ -107,3 +107,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Papierstatus KT-V520 → webapp via window.onKtpPaperStatus(ok|low|empty) (poll 30s, na print, na paginalading). Docs: docs/papierstatus_instructies.md
 - NFC: na elke scan window.onNfcTag(hexId) in WebView (src/nfc.ts nfcTagJs)
 - NFC: intent-filters (NDEF/TECH/TAG) op MainActivity + OnNewIntent fallback; reader mode opnieuw aan bij elke navigatie (/huurder fix)
+- PRINT_RECEIPT template:"lines" → regels van webapp direct printen (KTP/BT/dialoog/WebSocket); dedupe op inhoud. Docs: docs/bon_regels_instructies.md

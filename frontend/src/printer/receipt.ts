@@ -185,8 +185,46 @@ function pick(r: Record<string, unknown>, keys: readonly string[]): string {
 /** True when the message carries receipt fields (not only a url/html). */
 function hasFields(p: ReceiptPayload): boolean {
   const r = p as unknown as Record<string, unknown>;
-  return !!(pick(r, F.kwitantie) || pick(r, F.naam) || pick(r, F.bedrag));
+  return r.template === "lines" || !!(pick(r, F.kwitantie) || pick(r, F.naam) || pick(r, F.bedrag));
 }
+
+/**
+ * template: "lines" → the webapp sends the receipt line by line (kasbon, financial receipt):
+ * [{ text, align: "left"|"center"|"right", bold, size: "large"|"normal" }]. Printed as-is,
+ * without the payment template.
+ */
+function templateLines(p: ReceiptPayload): KtpLine[] | null {
+  const r = p as unknown as Record<string, unknown>;
+  if (r.template !== "lines") return null;
+  const raw = decode(r.lines);
+  if (!Array.isArray(raw)) return [];
+  return raw.map((x) => {
+    const o = (x && typeof x === "object" ? x : { text: x }) as Record<string, unknown>;
+    const align = o.align === "center" || o.align === "right" ? o.align : "left";
+    return { text: String(o.text ?? ""), align, bold: o.bold === true, size: o.size === "large" ? 16 : 8 };
+  });
+}
+
+/** Print-dialog HTML for template "lines". */
+function linesHtml(lines: KtpLine[]): string {
+  const body = lines
+    .map((l) => {
+      const cls = [l.align === "center" ? "c" : l.align === "right" ? "r" : "", l.bold ? "b" : "", l.size === 16 ? "big" : ""].join(" ");
+      return `<div class="${cls}">${esc(l.text) || "&nbsp;"}</div>`;
+    })
+    .join("\n");
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { margin: 0; background: #fff; }
+body { padding: 1.5mm 1.5mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 8pt; line-height: 1.3; }
+div { white-space: pre-wrap; word-break: break-word; }
+.c { text-align: center; } .r { text-align: right; } .b { font-weight: 700; } .big { font-size: 12pt; font-weight: 700; }
+</style></head><body>
+${body}
+</body></html>`;
+}
+
+const FEED: KtpLine[] = [" ", " ", " "].map((text) => ({ text, size: 8, bold: false, align: "left" }));
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -382,7 +420,8 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
   try {
     const fontPx = textSizePx;
     const cols = colsFor(fontPx);
-    const lines = receiptLines(p, cols, Math.floor(cols * 0.75));
+    const custom = templateLines(p);
+    const lines = custom ? [...custom, ...FEED] : receiptLines(p, cols, Math.floor(cols * 0.75));
     plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
     ktpPrinting = true;
@@ -405,7 +444,8 @@ async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
   // Text size: Normaal → normal, Groot → double height, Extra groot → double size.
   const scale = textSizePx >= 36 ? 2 : textSizePx > 0 ? 1 : 0;
   const cols = scale === 2 ? 16 : 32;
-  const lines = wrapLines(receiptLines(p, cols), cols, 16);
+  const custom = templateLines(p);
+  const lines = wrapLines(custom ? [...custom, ...FEED] : receiptLines(p, cols), cols, 16);
   plog(`Bluetooth print naar ${getBtPrinter()?.name || getBtPrinter()?.address}: ${lines.length} regels, schaal ${scale}`);
   const t = Date.now();
   const err = await withTimeout(printOnBt(lines, scale), 45000, "Bluetooth print").catch((e) => String(e?.message ?? e));
@@ -575,6 +615,7 @@ function textZoomOf(p: Record<string, unknown>): number {
   return Number.isFinite(n) && n >= 50 && n <= 500 ? Math.round(n) : DEFAULT_TEXT_ZOOM;
 }
 let lastPrint = 0;
+let lastDirectKey = "";
 let dialogOpen = false;
 
 function paperOf(p: Record<string, unknown>): "58mm" | "80mm" {
@@ -628,18 +669,20 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   const paper = paperOf(rec);
   const url = urlOf(rec);
   textZoom = textZoomOf(rec);
-  plog(`PRINT_RECEIPT ontvangen: velden=${hasFields(p)}, url=${url || "-"}, methode=${printMethod}`);
+  plog(`PRINT_RECEIPT ontvangen: template=${rec.template ?? "betaling"}, velden=${hasFields(p)}, url=${url || "-"}, methode=${printMethod}`);
   if (hasFields(p)) {
     const direct = printMethod !== "dialog";
     // KT-V520 present = module in this build and its print server is bound.
     const useKtp = direct && !!ktp && (await bindKtp());
     const useBt = direct && !!bt && !!getBtPrinter();
     // Same receipt was just printed directly → skip.
-    if ((useKtp || useBt) && Date.now() - lastPrint < DEDUPE_MS) {
+    const key = JSON.stringify(p);
+    if ((useKtp || useBt) && key === lastDirectKey && Date.now() - lastPrint < DEDUPE_MS) {
       plog("Dubbele PRINT_RECEIPT binnen 15s, overgeslagen");
       return null;
     }
     lastPrint = Date.now();
+    lastDirectKey = key;
     // 1. KT-V520 built-in printer, directly (no dialog).
     if (useKtp) {
       status("Bon printen op KT-V520...");
@@ -666,7 +709,8 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
     // 3. Fallback: Android print dialog.
     plog("Printvenster (fallback/dialoog) wordt voorbereid");
     status("Bon wordt opgemaakt...");
-    renderInWeb({ html: receiptHtml(p), paper });
+    const custom = templateLines(p);
+    renderInWeb({ html: custom ? linesHtml(custom) : receiptHtml(p), paper });
   } else if (url || p.html) {
     status("Bon wordt opgemaakt...");
     renderInWeb(url ? { url, paper } : { html: p.html, paper });

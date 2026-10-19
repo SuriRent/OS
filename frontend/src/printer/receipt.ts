@@ -92,6 +92,7 @@ export async function setTextSize(px: number) {
 // (a bit larger than the printer font); "Groot" uses its own px.
 // Height factor of BETAALD / Nog openstaand (same values as KtpPrinterModule.printLabel).
 const NORMAL_PX = 24;
+const KASBON_PX = 30; // = TEXT_SIZES "Groot": kasbonnen (template "lines") always print at this size
 const medScale = (px: number) => (px ? 1.3 : 26 / NORMAL_PX);
 // Characters per line: monospace glyph ≈ 0.6 × text height.
 const colsFor = (px: number) => Math.floor(384 / ((px || NORMAL_PX) * 0.6));
@@ -439,10 +440,11 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
   if (!ktp) return "KT-V520 printermodule ontbreekt in deze app-build";
   if (!(await bindKtp())) return "KT-V520 printserver niet gevonden";
   try {
-    const fontPx = textSizePx;
+    const custom = templateLines(p);
+    // Kasbon (template "lines") always at "Groot"; payment receipt at the chosen size.
+    const fontPx = custom ? KASBON_PX : textSizePx;
     const cols = colsFor(fontPx);
     const medCols = Math.floor(384 / ((fontPx || NORMAL_PX) * medScale(fontPx) * 0.6));
-    const custom = templateLines(p);
     const lines = custom ? [...custom, ...FEED] : receiptLines(p, cols, medCols);
     plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
@@ -464,9 +466,9 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
 /** Print on the paired Bluetooth printer (ESC/POS, 58mm = 32 columns). */
 async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
   // Text size: Normaal → normal, Groot → double height.
-  const scale = textSizePx > 0 ? 1 : 0;
-  const cols = 32;
   const custom = templateLines(p);
+  const scale = custom || textSizePx > 0 ? 1 : 0; // kasbon always "Groot"
+  const cols = 32;
   const lines = wrapLines(custom ? [...custom, ...FEED] : receiptLines(p, cols), cols, 16);
   plog(`Bluetooth print naar ${getBtPrinter()?.name || getBtPrinter()?.address}: ${lines.length} regels, schaal ${scale}`);
   const t = Date.now();

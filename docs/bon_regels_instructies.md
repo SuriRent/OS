@@ -22,3 +22,6 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
 - Werkt voor alle routes: KT-V520, Bluetooth, WebSocket-berichten en het Android-printvenster als reserve.
 - Zonder `template` gebruikt de APK het betalingssjabloon zoals voorheen.
 - 58 mm papier = 32 tekens per regel bij normale tekst (16 bij `large`). Langere regels lopen door op de volgende regel.
+
+## Openstaande maand(en)
+Stuur in PRINT_RECEIPT het veld `openstaand_periode` (of `openstaande_maanden`) mee, als tekst ("Oktober 2026") of lijst (["Oktober 2026","November 2026"]). De bon toont dan onder "Nog openstaand" de regel `Maand(en): ...`.

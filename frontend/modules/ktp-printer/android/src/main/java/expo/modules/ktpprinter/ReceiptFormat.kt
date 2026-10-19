@@ -23,6 +23,7 @@ internal object ReceiptFormat {
     "methode" to listOf("methode", "betaalwijze", "betaalmethode", "method", "paymentMethod", "payment_method"),
     "openstaand" to listOf("openstaand", "outstanding", "remaining", "balance", "saldo", "open"),
     "opmerking" to listOf("opmerking", "note", "notes", "remark", "comment"),
+    "openstaandPeriode" to listOf("openstaand_periode", "openstaandPeriode", "openstaande_maanden", "openstaandeMaanden", "openstaand_maanden", "openstaandMaanden", "openstaand_maand", "outstanding_months", "outstandingMonths", "outstanding_period", "outstandingPeriod", "open_maanden", "openMaanden", "achterstand_maanden"),
     "huurderTelefoon" to listOf("huurder_telefoon", "huurderTelefoon", "telefoon_huurder", "telefoonHuurder", "tenant_phone", "tenantPhone", "klant_telefoon", "customer_phone", "customerPhone", "huurder_tel", "mobiel"),
     "medewerker" to listOf("medewerker", "kiosk_medewerker", "kioskMedewerker", "medewerker_naam", "medewerkerNaam", "employee", "employee_name", "employeeName", "cashier", "kassier", "ontvangen_door", "ontvangenDoor", "user_name", "userName"),
   )
@@ -60,6 +61,7 @@ internal object ReceiptFormat {
 
   private fun fieldText(v: Any?): String = when (v) {
     null, JSONObject.NULL -> ""
+    is JSONArray -> (0 until v.length()).map { fieldText(v.opt(it)) }.filter { it.isNotEmpty() }.joinToString(", ")
     is JSONObject -> listOf("name", "naam", "number", "label").firstNotNullOfOrNull { k -> v.opt(k)?.takeIf { it != JSONObject.NULL }?.toString() } ?: ""
     else -> v.toString().trim()
   }
@@ -97,7 +99,9 @@ internal object ReceiptFormat {
   fun lines(r: JSONObject, cols: Int, medCols: Int = cols): List<Map<String, Any?>> {
     templateLines(r)?.let { return it }
     fun v(k: String) = pick(r, k).ifEmpty { "-" }
-    val unit = listOf(pick(r, "appartement"), pick(r, "vestiging")).filter { it.isNotEmpty() }.joinToString(" - ").ifEmpty { "-" }
+    // Appartement and address (vestiging) each on their own line.
+    val unit = listOf(pick(r, "appartement"), pick(r, "vestiging")).filter { it.isNotEmpty() }.ifEmpty { listOf("-") }
+    val periode = pick(r, "openstaandPeriode")
     val dash = line("-".repeat(cols))
     fun lr(label: String, value: String): List<Map<String, Any?>> {
       val gap = cols - label.length - value.length
@@ -115,10 +119,11 @@ internal object ReceiptFormat {
         line("KWITANTIE", "center", false, FONT_SUB),
         dash,
       ) + lr("NR.", nr) + lr("DATUM", v("datum")) +
-      listOf(dash, line("HUURDER:"), line(v("naam")), line(unit), line("TEL: ${v("huurderTelefoon")}"), dash, line("OMSCHRIJVING:"), line(v("omschrijving")), dash) +
+      listOf(dash, line("HUURDER:"), line(v("naam"))) + unit.map { line(it) } + listOf(line("TEL: ${v("huurderTelefoon")}"), dash, line("OMSCHRIJVING:"), line(v("omschrijving")), dash) +
       llMed("BETAALD:", v("bedrag")) + lr("BETAALWIJZE", v("methode")) +
       listOf(line("Ontvangen door:"), line(v("medewerker")), dash) +
       llMed("Nog openstaand:", v("openstaand")) +
+      (if (periode.isNotEmpty()) listOf(line("Maand(en): $periode")) else emptyList()) +
       listOf(dash, line("OPMERKING:"), line(v("opmerking")), dash, line("Bedankt voor uw betaling", "center"), line("- $nr -", "center")) +
       FEED
   }

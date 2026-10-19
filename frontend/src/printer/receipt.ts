@@ -174,12 +174,15 @@ const F = {
   methode: ["methode", "betaalwijze", "betaalmethode", "method", "paymentMethod", "payment_method"],
   openstaand: ["openstaand", "outstanding", "remaining", "balance", "saldo", "open"],
   opmerking: ["opmerking", "note", "notes", "remark", "comment"],
+  // Which month(s) are still open, e.g. "Oktober 2026" or ["Oktober 2026", "November 2026"].
+  openstaandPeriode: ["openstaand_periode", "openstaandPeriode", "openstaande_maanden", "openstaandeMaanden", "openstaand_maanden", "openstaandMaanden", "openstaand_maand", "outstanding_months", "outstandingMonths", "outstanding_period", "outstandingPeriod", "open_maanden", "openMaanden", "achterstand_maanden"],
   huurderTelefoon: ["huurder_telefoon", "huurderTelefoon", "telefoon_huurder", "telefoonHuurder", "tenant_phone", "tenantPhone", "klant_telefoon", "customer_phone", "customerPhone", "huurder_tel", "mobiel"],
   medewerker: ["medewerker", "kiosk_medewerker", "kioskMedewerker", "medewerker_naam", "medewerkerNaam", "employee", "employee_name", "employeeName", "cashier", "kassier", "ontvangen_door", "ontvangenDoor", "user_name", "userName"],
 } as const;
 
 function fieldText(v: unknown): string {
   if (v == null || v === "") return "";
+  if (Array.isArray(v)) return v.map(fieldText).filter(Boolean).join(", ");
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
     return String(o.name ?? o.naam ?? o.number ?? o.label ?? "");
@@ -248,7 +251,10 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function receiptHtml(p: ReceiptPayload): string {
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => esc(pick(r, F[k]) || "-");
-  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
+  // Appartement and address (vestiging) each on their own line.
+  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean);
+  if (!unit.length) unit.push("-");
+  const periode = pick(r, F.openstaandPeriode);
   const dash = '<div class="dash"></div>';
   const c = (t: string, cls = "") => `<div class="c ${cls}">${t}</div>`;
   const l = (t: string) => `<div class="l">${t}</div>`;
@@ -267,7 +273,7 @@ export function receiptHtml(p: ReceiptPayload): string {
     dash, // 9
     l("HUURDER:"), // 10
     l(v("naam")), // 11
-    l(esc(unit)), // 12
+    ...unit.map((u) => l(esc(u))), // 12
     l(`TEL: ${v("huurderTelefoon")}`), // huurder telefoon
     dash, // 13
     l("OMSCHRIJVING:"), // 14
@@ -278,6 +284,7 @@ export function receiptHtml(p: ReceiptPayload): string {
     lr("MEDEWERKER", v("medewerker")), // kiosk medewerker
     dash, // 19
     lr("Nog openstaand:", v("openstaand"), "mid"), // 20
+    ...(periode ? [l(`Maand(en): ${esc(periode)}`)] : []),
     dash, // 21
     l("OPMERKING:"), // 22
     l(v("opmerking")), // 23
@@ -318,7 +325,10 @@ function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[
   const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size), company name only
   const r = p as unknown as Record<string, unknown>;
   const v = (k: keyof typeof F) => pick(r, F[k]) || "-";
-  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean).join(" - ") || "-";
+  // Appartement and address (vestiging) each on their own line.
+  const unit = [pick(r, F.appartement), pick(r, F.vestiging)].filter(Boolean);
+  if (!unit.length) unit.push("-");
+  const periode = pick(r, F.openstaandPeriode);
   const line = (text: string, align: KtpLine["align"] = "left", bold = false, size = N): KtpLine => ({ text, size, bold, align });
   const dash = line("-".repeat(cols));
   // Label left + value right on one line (value on its own line if too long).
@@ -348,7 +358,7 @@ function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[
     dash, // 9
     line("HUURDER:"), // 10
     line(v("naam")), // 11
-    line(unit), // 12
+    ...unit.map((u) => line(u)), // 12
     line(`TEL: ${v("huurderTelefoon")}`), // huurder telefoon
     dash, // 13
     line("OMSCHRIJVING:"), // 14
@@ -360,6 +370,7 @@ function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[
     line(v("medewerker")),
     dash, // 19
     ...llMed("Nog openstaand:", v("openstaand")), // 20
+    ...(periode ? [line(`Maand(en): ${periode}`)] : []),
     dash, // 21
     line("OPMERKING:"), // 22
     line(v("opmerking")), // 23
@@ -496,6 +507,7 @@ export async function printSampleReceipt(): Promise<string> {
     methode: "Contant",
     medewerker: "Kiosk medewerker",
     openstaand: "SRD 6.500,00",
+    openstaand_periode: "Juli 2026, Augustus 2026",
     opmerking: "Dit is een voorbeeldbon",
   } as ReceiptPayload);
   if (res?.ok) return `Voorbeeldbon geprint via ${res.method === "ktp" ? "KT-V520" : "Bluetooth"}`;

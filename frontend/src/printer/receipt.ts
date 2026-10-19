@@ -466,6 +466,31 @@ async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
   return err;
 }
 
+/** Sample payment receipt via the normal print route (KT-V520 → Bluetooth → print dialog). */
+export async function printSampleReceipt(): Promise<string> {
+  const now = new Date();
+  const res = await handleReceipt({
+    type: "PRINT_RECEIPT",
+    bedrijfsnaam: "SuriRent Vastgoed N.V.",
+    adres: "Kernkampweg 12, Paramaribo",
+    telefoon: "+597 123 4567",
+    kwitantie: `VB-${now.getTime().toString().slice(-6)}`, // unique: never skipped as duplicate
+    datum: now.toLocaleDateString("nl-NL"),
+    naam: "Voorbeeld Huurder",
+    huurderTelefoon: "+597 765 4321",
+    appartement: "App. 4B",
+    vestiging: "Centrum",
+    omschrijving: "Huur juni (voorbeeldbon)",
+    bedrag: "SRD 2.000,00",
+    methode: "Contant",
+    medewerker: "Kiosk medewerker",
+    openstaand: "SRD 6.500,00",
+    opmerking: "Dit is een voorbeeldbon",
+  } as ReceiptPayload);
+  if (res?.ok) return `Voorbeeldbon geprint via ${res.method === "ktp" ? "KT-V520" : "Bluetooth"}`;
+  return "Voorbeeldbon gaat naar het Android-printvenster (geen directe printer beschikbaar of printfout, zie Logboek)";
+}
+
 /** Test receipt on the Bluetooth printer (settings panel). Returns "" or the error. */
 export function testBtPrint(): Promise<string> {
   return printReceiptOnBt({

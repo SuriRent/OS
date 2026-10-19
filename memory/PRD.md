@@ -109,3 +109,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - NFC: intent-filters (NDEF/TECH/TAG) op MainActivity + OnNewIntent fallback; reader mode opnieuw aan bij elke navigatie (/huurder fix)
 - PRINT_RECEIPT template:"lines" → regels van webapp direct printen (KTP/BT/dialoog/WebSocket); dedupe op inhoud. Docs: docs/bon_regels_instructies.md
 - Bon: bedrijfsnaam op 2 regels (1e woord / rest), adres/tel/KWITANTIE sub-grootte, KTP Normaal volledig bitmap (kleine tekst 24px), "Extra groot" verwijderd
+- Instellingen > Bon: Voorbeeldbon printen + papierstatus KT-V520 (vernieuwbaar)

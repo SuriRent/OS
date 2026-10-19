@@ -5,11 +5,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PrintMethod,
   TEXT_SIZES,
+  checkPaper,
   clearPrintLogs,
   diagnosePrinter,
   getPrintLogs,
   getPrintMethod,
   getTextSize,
+  printSampleReceipt,
   setPrintMethod,
   setTextSize,
 } from "@/src/printer/receipt";
@@ -18,6 +20,12 @@ import { NfcSection } from "@/src/printer/NfcSection";
 import { PushSection } from "@/src/printer/PushSection";
 import { getDeviceId } from "@/src/push";
 import { makeStyles } from "@/src/theme";
+
+const PAPER_LABELS: Record<string, string> = {
+  ok: "Papier aanwezig",
+  low: "Papier bijna op",
+  empty: "Papier op",
+};
 
 const METHODS: { key: PrintMethod; label: string }[] = [
   { key: "printer", label: "Direct (KT-V520 / Bluetooth)" },
@@ -46,6 +54,15 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
   const [kioskId, setKioskId] = useState("");
   useEffect(() => {
     getDeviceId().then(setKioskId);
+  }, []);
+
+  const [paper, setPaper] = useState<string | null>(null);
+  const refreshPaper = useCallback(async () => {
+    setPaper(null);
+    setPaper(await checkPaper());
+  }, []);
+  useEffect(() => {
+    checkPaper().then(setPaper);
   }, []);
 
   const refreshLogs = useCallback(async () => setLogs(await getPrintLogs()), []);
@@ -139,8 +156,21 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
             {sizeChips}
             <Text style={styles.label}>Printmethode voor bonnen</Text>
             {methodChips}
+            <Text style={styles.label}>Papierstatus KT-V520</Text>
+            <View style={styles.row}>
+              <View
+                testID="diag-paper-status"
+                style={[styles.paper, paper === "ok" ? styles.paperOk : paper === "empty" || paper === "low" ? styles.paperBad : null]}
+              >
+                <Text style={[styles.paperText, (paper === "ok" || paper === "empty" || paper === "low") && styles.paperTextOn]}>
+                  {paper === null ? "Controleren..." : PAPER_LABELS[paper] ?? "Onbekend (geen KT-V520 gevonden)"}
+                </Text>
+              </View>
+              <Btn label="Vernieuwen" testID="diag-paper-refresh" onPress={refreshPaper} />
+            </View>
             <Text style={styles.label}>KT-V520 printer</Text>
             <View style={styles.row}>
+              <Btn label="Voorbeeldbon printen" testID="diag-sample" onPress={() => run(printSampleReceipt)} />
               <Btn label="Printer controleren" testID="diag-run" onPress={() => run(diagnosePrinter)} />
               {busy && <ActivityIndicator />}
             </View>
@@ -199,6 +229,11 @@ const useStyles = makeStyles((colors) => ({
   btn: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   btnText: { color: colors.onSurface, fontWeight: "600", fontSize: 14 },
   result: { color: colors.onSurface, fontSize: 14, backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 10 },
+  paper: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  paperOk: { backgroundColor: colors.success, borderColor: colors.success },
+  paperBad: { backgroundColor: colors.error, borderColor: colors.error },
+  paperText: { color: colors.onSurface, fontWeight: "700", fontSize: 14 },
+  paperTextOn: { color: colors.onSuccess },
   logBox: { padding: 10, backgroundColor: colors.surfaceSecondary, borderRadius: 10, borderWidth: 1, borderColor: colors.border },
   logText: { color: colors.onSurfaceSecondary, fontSize: 11, fontFamily: "monospace" },
 }));

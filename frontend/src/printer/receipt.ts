@@ -19,7 +19,6 @@ type KtpNative = {
 };
 const ktp = Platform.OS === "android" ? requireOptionalNativeModule<KtpNative>("KtpPrinter") : null;
 const KTP_GRAY = 500; // print density 50-500
-const KTP_COLS = 32; // characters per 58mm line (printer font)
 
 // ---- Print log (JS side; native log via ktp.getLogs) -----------------------
 const jsLogs: string[] = [];
@@ -71,7 +70,6 @@ export async function setPrintMethod(m: PrintMethod) {
 export const TEXT_SIZES = [
   { px: 0, label: "Normaal" },
   { px: 30, label: "Groot" },
-  { px: 36, label: "Extra groot" },
 ] as const;
 const SIZE_KEY = "ktp_text_size";
 let textSizePx = 0;
@@ -85,8 +83,13 @@ export async function setTextSize(px: number) {
   plog(`Tekstgrootte gewijzigd naar: ${px || "normaal"}`);
   await storage.setItem(SIZE_KEY, px);
 }
+// KT-V520 "Normaal": the whole receipt as a bitmap with small text at 24px
+// (a bit larger than the printer font); "Groot" uses its own px.
+// Height factor of BETAALD / Nog openstaand (same values as KtpPrinterModule.printLabel).
+const NORMAL_PX = 24;
+const medScale = (px: number) => (px ? 1.3 : 26 / NORMAL_PX);
 // Characters per line: monospace glyph ≈ 0.6 × text height.
-const colsFor = (px: number) => (px ? Math.floor(384 / (px * 0.6)) : KTP_COLS);
+const colsFor = (px: number) => Math.floor(384 / ((px || NORMAL_PX) * 0.6));
 
 /**
  * Receipt printing for the SuriRent kiosk APK.
@@ -243,11 +246,11 @@ export function receiptHtml(p: ReceiptPayload): string {
     `<div class="lr ${cls}"><span>${label}</span><span class="v">${value}</span></div>`;
   const nr = v("kwitantie");
   const body = [
-    c(v("bedrijfsnaam"), "b"), // 1
-    c(v("adres")), // 2
-    c(`TEL: ${v("telefoon")}`), // 3
+    ...splitName(pick(r, F.bedrijfsnaam) || "-").map((t) => c(esc(t), "b")), // 1 (first word / rest)
+    c(v("adres"), "sub"), // 2
+    c(`TEL: ${v("telefoon")}`, "sub"), // 3
     dash, // 4
-    c("KWITANTIE"), // 5
+    c("KWITANTIE", "sub"), // 5
     dash, // 6
     lr("NR.", nr), // 7
     lr("DATUM", v("datum")), // 8
@@ -275,10 +278,11 @@ export function receiptHtml(p: ReceiptPayload): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 * { box-sizing: border-box; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 html, body { margin: 0; background: #fff; }
-body { padding: 1.5mm 1.5mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 8pt; line-height: 1.3; text-align: left; }
+body { padding: 1.5mm 1.5mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; line-height: 1.3; text-align: left; }
 div { white-space: pre-wrap; word-break: break-word; }
 .c { text-align: center; }
-.b { font-weight: 700; }
+.b { font-weight: 700; font-size: 11pt; }
+.sub { font-size: 9.5pt; }
 .dash { border-top: 1px dashed #000; margin: 3px 0; height: 0; }
 .lr { display: flex; justify-content: space-between; gap: 6px; }
 .lr .v { text-align: right; }
@@ -288,10 +292,18 @@ ${body}
 </body></html>`;
 }
 
+/** Company name on two lines: first word, then the rest. */
+function splitName(name: string): string[] {
+  const t = name.trim();
+  const i = t.indexOf(" ");
+  return i > 0 ? [t.slice(0, i), t.slice(i + 1).trim()] : [t];
+}
+
 /** The same 26-line receipt as text lines (KT-V520 + Bluetooth ESC/POS). */
 // medCols: characters per line for the bold, slightly larger lines (Betaald / Nog openstaand).
 function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[] {
   const N = 8; // = KtpPrinter.FONT_NORMAL
+  const S = 10; // sub: address, phone, KWITANTIE (a bit larger than normal, smaller than the name)
   const M = 12; // medium: bold + slightly larger (KT-V520 bitmap, Bluetooth double height)
   const L = 16; // = KtpPrinter.FONT_LARGE (Bluetooth: double size), company name only
   const r = p as unknown as Record<string, unknown>;
@@ -315,11 +327,11 @@ function receiptLines(p: ReceiptPayload, cols: number, medCols = cols): KtpLine[
       : [line(label, "left", true, M), line(value, "left", true, M)];
   const nr = v("kwitantie");
   return [
-    line(v("bedrijfsnaam"), "center", true, L), // 1 (only large line)
-    line(v("adres"), "center"), // 2
-    line(`TEL: ${v("telefoon")}`, "center"), // 3
+    ...splitName(v("bedrijfsnaam")).map((t) => line(t, "center", true, L)), // 1 (first word / rest)
+    line(v("adres"), "center", false, S), // 2
+    line(`TEL: ${v("telefoon")}`, "center", false, S), // 3
     dash, // 4
-    line("KWITANTIE", "center"), // 5
+    line("KWITANTIE", "center", false, S), // 5
     dash, // 6
     ...lr("NR.", nr), // 7
     ...lr("DATUM", v("datum")), // 8
@@ -420,8 +432,9 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
   try {
     const fontPx = textSizePx;
     const cols = colsFor(fontPx);
+    const medCols = Math.floor(384 / ((fontPx || NORMAL_PX) * medScale(fontPx) * 0.6));
     const custom = templateLines(p);
-    const lines = custom ? [...custom, ...FEED] : receiptLines(p, cols, Math.floor(cols * 0.75));
+    const lines = custom ? [...custom, ...FEED] : receiptLines(p, cols, medCols);
     plog(`KT-V520 printReceipt: ${lines.length} regels, tekst ${fontPx || "normaal"}`);
     const t = Date.now();
     ktpPrinting = true;
@@ -441,9 +454,9 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
 
 /** Print on the paired Bluetooth printer (ESC/POS, 58mm = 32 columns). */
 async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
-  // Text size: Normaal → normal, Groot → double height, Extra groot → double size.
-  const scale = textSizePx >= 36 ? 2 : textSizePx > 0 ? 1 : 0;
-  const cols = scale === 2 ? 16 : 32;
+  // Text size: Normaal → normal, Groot → double height.
+  const scale = textSizePx > 0 ? 1 : 0;
+  const cols = 32;
   const custom = templateLines(p);
   const lines = wrapLines(custom ? [...custom, ...FEED] : receiptLines(p, cols), cols, 16);
   plog(`Bluetooth print naar ${getBtPrinter()?.name || getBtPrinter()?.address}: ${lines.length} regels, schaal ${scale}`);

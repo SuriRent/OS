@@ -226,6 +226,7 @@ class BtPrinterModule : Module() {
       val size = (l["size"] as? Number)?.toInt()
       val big = size == 16
       val medium = size == 12 // bold + double height (Betaald / Nog openstaand)
+      val sub = size == 10 // address, phone, KWITANTIE: double height, not bold
       val align = when (l["align"]) {
         "center" -> 1
         "right" -> 2
@@ -235,7 +236,7 @@ class BtPrinterModule : Module() {
       out.write(byteArrayOf(0x1B, 0x45, (if (l["bold"] == true || big || medium) 1 else 0).toByte())) // ESC E n
       val mode = when {
         big -> 0x11
-        medium -> base or 0x01 // at least double height
+        medium || sub -> base or 0x01 // at least double height
         else -> base
       }
       out.write(byteArrayOf(0x1D, 0x21, mode.toByte())) // GS ! n

@@ -38,6 +38,8 @@ private val SERVICE_ACTIONS = listOf(
 private const val BIND_TIMEOUT_MS = 4000L
 private const val MAX_LOGS = 400
 private const val FONT_MEDIUM = 12 // bold, slightly larger lines (Betaald / Nog openstaand)
+private const val FONT_SUB = 10 // address, phone, KWITANTIE: a bit larger than normal
+private const val NORMAL_PX = 24 // "Normaal": small text height in the bitmap (a bit larger than the printer font)
 
 /** KingTop KT-V520 built-in printer (KTPsdk.aar, AIDL print service). */
 class KtpPrinterModule : Module() {
@@ -324,24 +326,15 @@ class KtpPrinterModule : Module() {
         return
       }
       p.setPrinterGray(gray)
-      if (fontPx > 0) {
-        val parts = renderBitmaps(lines, fontPx)
-        parts.forEach { p.prnBitmap(it) }
-        log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${fontPx}px, ${parts.size} delen), prnStart()")
+      // Whole receipt as a bitmap. "Normaal" (fontPx 0): small text 24px, sub/medium 26px,
+      // company name 24 × 1.4 (same large sizes as before).
+      val parts = if (fontPx > 0) {
+        renderBitmaps(lines, fontPx, 1.3f, 1.15f)
       } else {
-        // Printer font; large (company name) and medium lines as a bitmap.
-        lines.forEach {
-          val size = (it["size"] as? Number)?.toInt()
-          if (size == PrinterConstant.FontSize.LARGE) {
-            renderBitmaps(listOf(it), 24).forEach { b -> p.prnBitmap(b) }
-          } else if (size == FONT_MEDIUM) {
-            renderBitmaps(listOf(it), 26, 1f).forEach { b -> p.prnBitmap(b) }
-          } else {
-            p.prnStr((it["text"]?.toString() ?: "") + "\n")
-          }
-        }
-        log('I', "printLabel: ${lines.size} regels via prnStr, prnStart()")
+        renderBitmaps(lines, NORMAL_PX, 26f / NORMAL_PX, 26f / NORMAL_PX)
       }
+      parts.forEach { p.prnBitmap(it) }
+      log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${if (fontPx > 0) fontPx else NORMAL_PX}px, ${parts.size} delen), prnStart()")
       val start = System.currentTimeMillis()
       p.prnStart()
       log('I', "printLabel: prnStart klaar na ${System.currentTimeMillis() - start}ms, state = ${stateName(p.printerState)}")
@@ -356,13 +349,14 @@ class KtpPrinterModule : Module() {
 
   // Draw the receipt lines (monospace, black on white) at 384 dots (58mm),
   // split into parts so each bitmap stays well below the binder limit.
-  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int, mediumScale: Float = 1.3f): List<Bitmap> {
+  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int, mediumScale: Float, subScale: Float): List<Bitmap> {
     val width = 384
     val rows = mutableListOf<Triple<String, Paint, String>>()
     lines.forEach { l ->
       val size = (l["size"] as? Number)?.toInt()
       val big = size == PrinterConstant.FontSize.LARGE
       val medium = size == FONT_MEDIUM
+      val sub = size == FONT_SUB
       val paint = Paint().apply {
         color = Color.BLACK
         isAntiAlias = false
@@ -370,6 +364,7 @@ class KtpPrinterModule : Module() {
         textSize = when {
           big -> fontPx * 1.4f
           medium -> fontPx * mediumScale
+          sub -> fontPx * subScale
           else -> fontPx.toFloat()
         }
       }

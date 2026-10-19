@@ -11,6 +11,7 @@ import {
   getPrintLogs,
   getPrintMethod,
   getTextSize,
+  printSampleKasbon,
   printSampleReceipt,
   setPrintMethod,
   setTextSize,
@@ -171,6 +172,7 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
             <Text style={styles.label}>KT-V520 printer</Text>
             <View style={styles.row}>
               <Btn label="Voorbeeldbon printen" testID="diag-sample" onPress={() => run(printSampleReceipt)} />
+              <Btn label="Voorbeeld-kasbon printen" testID="diag-sample-kasbon" onPress={() => run(printSampleKasbon)} />
               <Btn label="Printer controleren" testID="diag-run" onPress={() => run(diagnosePrinter)} />
               {busy && <ActivityIndicator />}
             </View>

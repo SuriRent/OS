@@ -110,3 +110,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - PRINT_RECEIPT template:"lines" → regels van webapp direct printen (KTP/BT/dialoog/WebSocket); dedupe op inhoud. Docs: docs/bon_regels_instructies.md
 - Bon: bedrijfsnaam op 2 regels (1e woord / rest), adres/tel/KWITANTIE sub-grootte, KTP Normaal volledig bitmap (kleine tekst 24px), "Extra groot" verwijderd
 - Instellingen > Bon: Voorbeeldbon printen + papierstatus KT-V520 (vernieuwbaar)
+- Instellingen > Bon: Voorbeeld-kasbon (template lines)

@@ -491,6 +491,32 @@ export async function printSampleReceipt(): Promise<string> {
   return "Voorbeeldbon gaat naar het Android-printvenster (geen directe printer beschikbaar of printfout, zie Logboek)";
 }
 
+/** Sample kasbon with its own lines (template: "lines"), via the normal print route. */
+export async function printSampleKasbon(): Promise<string> {
+  const now = new Date();
+  const nr = `KB-${now.getTime().toString().slice(-6)}`; // unique: never skipped as duplicate
+  const dash = { text: "-".repeat(26) };
+  const res = await handleReceipt({
+    type: "PRINT_RECEIPT",
+    template: "lines",
+    lines: [
+      { text: "SuriRent", align: "center", bold: true, size: "large" },
+      { text: "KASBON", align: "center", bold: true },
+      dash,
+      { text: `NR. ${nr}` },
+      { text: `DATUM ${now.toLocaleDateString("nl-NL")}` },
+      dash,
+      { text: "Kasstorting" },
+      { text: "Ontvangen: SRD 500,00", bold: true },
+      { text: "Kassaldo:  SRD 3.250,00" },
+      dash,
+      { text: "Dit is een voorbeeld-kasbon", align: "center" },
+    ],
+  } as unknown as ReceiptPayload);
+  if (res?.ok) return `Voorbeeld-kasbon geprint via ${res.method === "ktp" ? "KT-V520" : "Bluetooth"}`;
+  return "Voorbeeld-kasbon gaat naar het Android-printvenster (geen directe printer beschikbaar of printfout, zie Logboek)";
+}
+
 /** Test receipt on the Bluetooth printer (settings panel). Returns "" or the error. */
 export function testBtPrint(): Promise<string> {
   return printReceiptOnBt({

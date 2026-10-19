@@ -18,6 +18,7 @@ import {
 } from "@/src/printer/receipt";
 import { BluetoothSection } from "@/src/printer/BluetoothSection";
 import { NfcSection } from "@/src/printer/NfcSection";
+import { PrintServiceSection } from "@/src/printer/PrintServiceSection";
 import { PushSection } from "@/src/printer/PushSection";
 import { getDeviceId } from "@/src/push";
 import { makeStyles } from "@/src/theme";
@@ -153,6 +154,7 @@ export function PrinterDiagnostics({ onClose }: { onClose: () => void }) {
       >
         {tab === "bon" && (
           <>
+            <PrintServiceSection />
             <Text style={styles.label}>Tekstgrootte van de bon</Text>
             {sizeChips}
             <Text style={styles.label}>Printmethode voor bonnen</Text>

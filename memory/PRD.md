@@ -111,3 +111,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Bon: bedrijfsnaam op 2 regels (1e woord / rest), adres/tel/KWITANTIE sub-grootte, KTP Normaal volledig bitmap (kleine tekst 24px), "Extra groot" verwijderd
 - Instellingen > Bon: Voorbeeldbon printen + papierstatus KT-V520 (vernieuwbaar)
 - Instellingen > Bon: Voorbeeld-kasbon (template lines)
+- Printer altijd actief: Foreground Service (modules/ktp-printer PrintService.kt) met eigen WebSocket (?device=KIOSK-ID), KTP + BT ESC/POS, boot-start, schakelaar in Instellingen > Bon. WS-URL geleerd uit webapp of handmatig. Docs: docs/printer_altijd_actief.md

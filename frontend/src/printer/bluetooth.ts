@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { PermissionsAndroid, Platform } from "react-native";
 
+import { syncServiceConfig } from "@/src/printer/printService";
 import { storage } from "@/src/utils/storage";
 
 // Bluetooth thermal printers (modules/bt-printer): ESC/POS over SPP, 58mm.
@@ -34,10 +35,12 @@ storage.getItem<string>(KEY, "").then((raw) => {
   } catch {
     // corrupt value → no printer
   }
+  syncServiceConfig({ btAddress: selected?.address ?? "" });
 });
 export const getBtPrinter = () => selected;
 export async function setBtPrinter(p: BtPrinter | null) {
   selected = p;
+  syncServiceConfig({ btAddress: p?.address ?? "" });
   if (p) await storage.setItem(KEY, JSON.stringify(p));
   else await storage.removeItem(KEY);
 }

@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useState } from "react";
+import { Pressable, Switch, Text, TextInput, View } from "react-native";
+
+import {
+  ServiceState,
+  getServiceState,
+  getWsUrls,
+  serviceSupported,
+  setManualWsUrl,
+  setServiceEnabled,
+} from "@/src/printer/printService";
+import { makeStyles, useTheme } from "@/src/theme";
+
+/** Settings: "Printer altijd actief" (background print service) + WebSocket address. */
+export function PrintServiceSection() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const [state, setState] = useState<ServiceState>(getServiceState());
+  const [manual, setManual] = useState(getWsUrls().manual);
+  const learned = getWsUrls().learned;
+  const refresh = useCallback(() => setState(getServiceState()), []);
+
+  useEffect(() => {
+    const t = setInterval(refresh, 2000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  const toggle = async (on: boolean) => {
+    await setServiceEnabled(on);
+    setTimeout(refresh, 500);
+  };
+
+  return (
+    <View style={styles.box} testID="print-service-section">
+      <View style={styles.switchRow}>
+        <View style={styles.flex}>
+          <Text style={styles.title}>Printer altijd actief</Text>
+          <Text style={styles.hint}>Print bonnen ook als de app gesloten is (melding in de statusbalk).</Text>
+        </View>
+        <Switch
+          testID="print-service-switch"
+          value={state.enabled}
+          disabled={!serviceSupported}
+          onValueChange={toggle}
+          trackColor={{ true: colors.brandPrimary, false: colors.border }}
+        />
+      </View>
+      <Text style={[styles.value, state.connected ? styles.ok : state.enabled ? styles.err : null]} testID="print-service-status">
+        {serviceSupported ? `Status: ${state.enabled ? state.status : "Uit"}` : "Niet beschikbaar in deze preview"}
+      </Text>
+      <Text style={styles.label}>WebSocket-adres</Text>
+      <Text style={styles.value} selectable testID="print-service-learned">
+        Automatisch (uit de webapp): {learned || "nog niet gevonden – open de webapp één keer"}
+      </Text>
+      <TextInput
+        testID="print-service-url"
+        style={styles.input}
+        value={manual}
+        onChangeText={setManual}
+        placeholder="Handmatig (optioneel), bijv. wss://app.surirent.sr/ws"
+        placeholderTextColor={colors.muted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+      />
+      <Pressable style={styles.btn} onPress={() => setManualWsUrl(manual)} testID="print-service-save">
+        <Text style={styles.btnText}>Adres opslaan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  box: { gap: 8 },
+  flex: { flex: 1, gap: 2 },
+  switchRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+  title: { color: colors.onSurface, fontSize: 15, fontWeight: "700" },
+  hint: { color: colors.muted, fontSize: 12 },
+  label: { color: colors.muted, fontSize: 13, fontWeight: "600" },
+  value: { color: colors.onSurface, fontSize: 13 },
+  ok: { color: colors.success },
+  err: { color: colors.error },
+  input: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    color: colors.onSurface,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  btn: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.brandPrimary },
+  btnText: { color: colors.onBrandPrimary, fontWeight: "700", fontSize: 14 },
+}));

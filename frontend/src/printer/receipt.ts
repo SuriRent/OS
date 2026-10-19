@@ -3,6 +3,7 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
 
 import { bt, getBtPrinter, printOnBt, wrapLines } from "@/src/printer/bluetooth";
+import { learnWsUrl, serviceHandlesWebSocket, syncServiceConfig } from "@/src/printer/printService";
 import { storage } from "@/src/utils/storage";
 
 // KingTop KT-V520 built-in printer (modules/ktp-printer, KTPsdk.aar).
@@ -57,11 +58,13 @@ let printMethod: PrintMethod = "printer";
 storage.getItem<string>(METHOD_KEY, "printer").then((m) => {
   if (m === "printer" || m === "dialog") printMethod = m;
   plog(`Printmethode: ${printMethod}`);
+  syncServiceConfig({ method: printMethod });
 });
 export const getPrintMethod = () => printMethod;
 export async function setPrintMethod(m: PrintMethod) {
   printMethod = m;
   plog(`Printmethode gewijzigd naar: ${m}`);
+  syncServiceConfig({ method: m });
   await storage.setItem(METHOD_KEY, m);
 }
 
@@ -76,11 +79,13 @@ let textSizePx = 0;
 storage.getItem<number>(SIZE_KEY, 0).then((n) => {
   if (typeof n === "number" && TEXT_SIZES.some((s) => s.px === n)) textSizePx = n;
   plog(`Tekstgrootte: ${textSizePx || "normaal"}`);
+  syncServiceConfig({ textSizePx });
 });
 export const getTextSize = () => textSizePx;
 export async function setTextSize(px: number) {
   textSizePx = px;
   plog(`Tekstgrootte gewijzigd naar: ${px || "normaal"}`);
+  syncServiceConfig({ textSizePx: px });
   await storage.setItem(SIZE_KEY, px);
 }
 // KT-V520 "Normaal": the whole receipt as a bitmap with small text at 24px
@@ -132,6 +137,10 @@ export function parseReceiptMessage(raw: string): ReceiptPayload | null {
   if (msg.type === "PRINT_READY") {
     plog(`PRINT_READY ${msg.source} ${msg.widthPx}x${msg.heightPx}`);
     printReady(msg as unknown as { html: string; widthPx: number; heightPx: number });
+    return null;
+  }
+  if (msg.type === "KIOSK_WS") {
+    learnWsUrl(String(msg.url ?? ""), msg.confirmed === true);
     return null;
   }
   if (msg.type === "PRINT_FAILED") {
@@ -563,9 +572,15 @@ export const PRINT_HOOK_JS = `(function(){
     var WS = function(url, protocols){
       var ws = protocols === undefined ? new OrigWS(url) : new OrigWS(url, protocols);
       log("WebSocket geopend: " + url);
+      post({type:"KIOSK_WS", url:String(url), confirmed:false});
       ws.addEventListener("message", function(ev){
         var r = wsReceipt(ev.data);
-        if (r) { log("PRINT_RECEIPT via WebSocket ontvangen"); post(r); }
+        if (r) {
+          log("PRINT_RECEIPT via WebSocket ontvangen");
+          post({type:"KIOSK_WS", url:String(url), confirmed:true});
+          r = Object.assign({}, r, {__viaWs:true});
+          post(r);
+        }
       });
       return ws;
     };
@@ -734,6 +749,11 @@ export async function handleReceipt(p: ReceiptPayload): Promise<PrintResult | nu
   const url = urlOf(rec);
   textZoom = textZoomOf(rec);
   plog(`PRINT_RECEIPT ontvangen: template=${rec.template ?? "betaling"}, velden=${hasFields(p)}, url=${url || "-"}, methode=${printMethod}`);
+  // "Printer altijd actief": the background service prints WebSocket receipts itself.
+  if (rec.__viaWs && printMethod !== "dialog" && serviceHandlesWebSocket()) {
+    plog("PRINT_RECEIPT via WebSocket: wordt geprint door de achtergrondservice, hier overgeslagen");
+    return null;
+  }
   if (hasFields(p)) {
     const direct = printMethod !== "dialog";
     // KT-V520 present = module in this build and its print server is bound.

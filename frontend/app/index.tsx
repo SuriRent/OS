@@ -31,6 +31,7 @@ import { DEVICE_NAME, fcmTokenJs, getDeviceId, onFcmToken, onPushUrl } from "@/s
 import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { PageColors, STATUSBAR_HOOK_JS, isLightColor, parseStatusBarMessage } from "@/src/kiosk/statusBarColor";
+import { syncServiceConfig } from "@/src/printer/printService";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -71,7 +72,10 @@ export default function KioskScreen() {
   const idJs = `window.SURIRENT_DEVICE_ID=${JSON.stringify(kioskId)};window.SURIRENT_FCM_TOKEN=${JSON.stringify(fcm)};`;
   const pushInfoJs = `${idJs}try{window.dispatchEvent(new CustomEvent("surirent-native-ready",{detail:{deviceId:window.SURIRENT_DEVICE_ID,fcmToken:window.SURIRENT_FCM_TOKEN,ktp:true}}));}catch(e){}${fcm ? fcmTokenJs(fcm, DEVICE_NAME) : ""}true;`;
   useEffect(() => {
-    getDeviceId().then(setKioskId);
+    getDeviceId().then((id) => {
+      setKioskId(id);
+      syncServiceConfig({ deviceId: id }); // background print service: ?device=KIOSK-ID
+    });
     const offToken = onFcmToken(setFcm);
     // Tapped push notification link → open inside the kiosk WebView.
     const offUrl = onPushUrl((url) => {

@@ -5,25 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.Log
 import com.kp.ktsdkservice.data.PrinterConstant
 import com.kp.ktsdkservice.printer.AidlPrinter
 import com.kp.ktsdkservice.service.AidlDeviceService
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private const val TAG = "KtpPrinter"
 private const val SERVICE_PACKAGE = "com.kp.ktsdkservice"
@@ -36,10 +27,6 @@ private val SERVICE_ACTIONS = listOf(
   "com.kp.ktsdkservice",
 )
 private const val BIND_TIMEOUT_MS = 4000L
-private const val MAX_LOGS = 400
-private const val FONT_MEDIUM = 12 // bold, slightly larger lines (Betaald / Nog openstaand)
-private const val FONT_SUB = 10 // address, phone, KWITANTIE: a bit larger than normal
-private const val NORMAL_PX = 24 // "Normaal": small text height in the bitmap (a bit larger than the printer font)
 
 /** KingTop KT-V520 built-in printer (KTPsdk.aar, AIDL print service). */
 class KtpPrinterModule : Module() {
@@ -47,25 +34,12 @@ class KtpPrinterModule : Module() {
   private var connection: ServiceConnection? = null
   private var boundTo: String? = null
   private val main = Handler(Looper.getMainLooper())
-  private val logs = ArrayDeque<String>()
-  private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
   private val context: Context
     get() = appContext.reactContext ?: throw IllegalStateException("React context lost")
 
   // Logcat (tag KtpPrinter) + in-app buffer, readable via getLogs().
-  private fun log(level: Char, msg: String, e: Throwable? = null) {
-    when (level) {
-      'E' -> Log.e(TAG, msg, e)
-      'W' -> Log.w(TAG, msg, e)
-      else -> Log.i(TAG, msg, e)
-    }
-    val line = "${time.format(Date())} $level $msg" + (e?.let { " | ${it.javaClass.simpleName}: ${it.message}" } ?: "")
-    synchronized(logs) {
-      logs.addLast(line)
-      while (logs.size > MAX_LOGS) logs.removeFirst()
-    }
-  }
+  private fun log(level: Char, msg: String, e: Throwable? = null) = KtpLogs.add(TAG, level, msg, e)
 
   override fun definition() = ModuleDefinition {
     Name("KtpPrinter")
@@ -93,8 +67,28 @@ class KtpPrinterModule : Module() {
     AsyncFunction("paperStatus") { paperStatus() }
 
     AsyncFunction("diagnose") { diagnose() }
-    AsyncFunction("getLogs") { synchronized(logs) { logs.toList() } }
-    AsyncFunction("clearLogs") { synchronized(logs) { logs.clear() } }
+    AsyncFunction("getLogs") { KtpLogs.list() }
+    AsyncFunction("clearLogs") { KtpLogs.clear() }
+
+    // ---- Background print service ("Printer altijd actief") ----
+    // cfg: { wsUrl, deviceId, btAddress, textSizePx, gray, method }
+    AsyncFunction("setServiceConfig") { cfg: Map<String, Any?> ->
+      PrintServiceConfig(context).update(cfg)
+      if (PrintService.running) PrintService.reload(context)
+    }
+    AsyncFunction("setServiceEnabled") { on: Boolean ->
+      PrintServiceConfig(context).enabled = on
+      if (on) PrintService.start(context) else PrintService.stop(context)
+      on
+    }
+    Function("getServiceState") {
+      mapOf(
+        "enabled" to PrintServiceConfig(context).enabled,
+        "running" to PrintService.running,
+        "connected" to PrintService.connected,
+        "status" to PrintService.statusText,
+      )
+    }
 
     OnDestroy { unbind() }
   }
@@ -328,11 +322,7 @@ class KtpPrinterModule : Module() {
       p.setPrinterGray(gray)
       // Whole receipt as a bitmap. "Normaal" (fontPx 0): small text 24px, sub/medium 26px,
       // company name 24 × 1.4 (same large sizes as before).
-      val parts = if (fontPx > 0) {
-        renderBitmaps(lines, fontPx, 1.3f, 1.15f)
-      } else {
-        renderBitmaps(lines, NORMAL_PX, 26f / NORMAL_PX, 26f / NORMAL_PX)
-      }
+      val parts = ktpBitmaps(lines, fontPx)
       parts.forEach { p.prnBitmap(it) }
       log('I', "printLabel: ${lines.size} regels als bitmap (tekst ${if (fontPx > 0) fontPx else NORMAL_PX}px, ${parts.size} delen), prnStart()")
       val start = System.currentTimeMillis()
@@ -345,70 +335,5 @@ class KtpPrinterModule : Module() {
       log('E', "printLabel mislukt", e)
       promise.reject("E_PRINT", e.message ?: e.toString(), e)
     }
-  }
-
-  // Draw the receipt lines (monospace, black on white) at 384 dots (58mm),
-  // split into parts so each bitmap stays well below the binder limit.
-  private fun renderBitmaps(lines: List<Map<String, Any?>>, fontPx: Int, mediumScale: Float, subScale: Float): List<Bitmap> {
-    val width = 384
-    val rows = mutableListOf<Triple<String, Paint, String>>()
-    lines.forEach { l ->
-      val size = (l["size"] as? Number)?.toInt()
-      val big = size == PrinterConstant.FontSize.LARGE
-      val medium = size == FONT_MEDIUM
-      val sub = size == FONT_SUB
-      val paint = Paint().apply {
-        color = Color.BLACK
-        isAntiAlias = false
-        typeface = Typeface.create(Typeface.MONOSPACE, if (l["bold"] == true || big || medium) Typeface.BOLD else Typeface.NORMAL)
-        textSize = when {
-          big -> fontPx * 1.4f
-          medium -> fontPx * mediumScale
-          sub -> fontPx * subScale
-          else -> fontPx.toFloat()
-        }
-      }
-      val align = l["align"]?.toString() ?: "left"
-      var text = l["text"]?.toString() ?: ""
-      // Wrap on whole words when a line is wider than the paper.
-      while (text.isNotEmpty()) {
-        var n = paint.breakText(text, true, width.toFloat(), null).coerceAtLeast(1)
-        if (n < text.length) {
-          val space = text.lastIndexOf(' ', n)
-          if (space > 0) n = space
-        }
-        rows.add(Triple(text.substring(0, n).trimEnd(), paint, align))
-        text = text.substring(n).trimStart()
-      }
-      if ((l["text"]?.toString() ?: "").isEmpty()) rows.add(Triple(" ", paint, align))
-    }
-    val parts = mutableListOf<Bitmap>()
-    var i = 0
-    while (i < rows.size) {
-      val chunk = mutableListOf<Triple<String, Paint, String>>()
-      var h = 0
-      while (i < rows.size && (h < 240 || chunk.isEmpty())) {
-        chunk.add(rows[i])
-        h += (rows[i].second.textSize * 1.25f).toInt()
-        i++
-      }
-      val bmp = Bitmap.createBitmap(width, h, Bitmap.Config.ARGB_8888)
-      val c = Canvas(bmp)
-      c.drawColor(Color.WHITE)
-      var y = 0f
-      chunk.forEach { (t, paint, align) ->
-        val lh = (paint.textSize * 1.25f).toInt()
-        val w = paint.measureText(t)
-        val x = when (align) {
-          "center" -> (width - w) / 2f
-          "right" -> width - w
-          else -> 0f
-        }.coerceAtLeast(0f)
-        c.drawText(t, x, y + paint.textSize, paint)
-        y += lh
-      }
-      parts.add(bmp)
-    }
-    return parts
   }
 }

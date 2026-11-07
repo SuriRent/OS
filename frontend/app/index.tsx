@@ -39,7 +39,7 @@ import { storage } from "@/src/utils/storage";
 // (editable in Emergent deploy secrets without a rebuild); falls back to the
 // SuriRent kiosk endpoint so the device always has something to display.
 const KIOSK_URL =
-  process.env.EXPO_PUBLIC_KIOSK_URL ?? "https://app.surirent.sr/login";
+  process.env.EXPO_PUBLIC_KIOSK_URL ?? "https://surirent.sr/login";
 const PIN_KEY = "kiosk_admin_pin";
 const DEFAULT_PIN = "1234";
 const TAP_TARGET = 5; // taps needed on the hidden corner

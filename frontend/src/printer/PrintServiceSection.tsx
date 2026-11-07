@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, Switch, Text, TextInput, View } from "react-native";
 
 import {
+  DEFAULT_WS_URL,
   ServiceState,
   getServiceState,
   getWsUrls,
@@ -49,15 +50,20 @@ export function PrintServiceSection() {
         {serviceSupported ? `Status: ${state.enabled ? state.status : "Uit"}` : "Niet beschikbaar in deze preview"}
       </Text>
       <Text style={styles.label}>WebSocket-adres</Text>
-      <Text style={styles.value} selectable testID="print-service-learned">
-        Automatisch (uit de webapp): {learned || "nog niet gevonden – open de webapp één keer"}
+      <Text style={styles.value} selectable testID="print-service-default">
+        Standaard: {DEFAULT_WS_URL}
       </Text>
+      {!!learned && learned !== DEFAULT_WS_URL && (
+        <Text style={styles.hint} selectable testID="print-service-learned">
+          Gezien in de webapp: {learned}
+        </Text>
+      )}
       <TextInput
         testID="print-service-url"
         style={styles.input}
         value={manual}
         onChangeText={setManual}
-        placeholder="Handmatig (optioneel), bijv. wss://app.surirent.sr/ws"
+        placeholder="Ander adres (optioneel), leeg = standaard"
         placeholderTextColor={colors.muted}
         autoCapitalize="none"
         autoCorrect={false}

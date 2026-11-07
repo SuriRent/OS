@@ -114,3 +114,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Printer altijd actief: Foreground Service (modules/ktp-printer PrintService.kt) met eigen WebSocket (?device=KIOSK-ID), KTP + BT ESC/POS, boot-start, schakelaar in Instellingen > Bon. WS-URL geleerd uit webapp of handmatig. Docs: docs/printer_altijd_actief.md
 - Kasbon (template lines) altijd op tekstgrootte Groot (KTP 30px / BT dubbele hoogte)
 - Bon: appartement en adres (vestiging) op aparte regels; optioneel veld openstaand_periode → "Maand(en): ..." onder Nog openstaand
+- Basis-URL webapp: https://surirent.sr/login; service-WebSocket standaard wss://surirent.sr/api/kiosk/ws

@@ -7,7 +7,7 @@ Instellingen → Bon → schakelaar **Printer altijd actief**.
 - Werkt ook als de app gesloten is; start automatisch na het opstarten van het toestel (als de schakelaar aan staat). Stopt alleen via de schakelaar.
 
 ## WebSocket-adres
-- Automatisch: de APK onthoudt het WebSocket-adres dat de webapp gebruikt (het adres waarop een PRINT_RECEIPT binnenkwam, anders het eerste dat geopend werd). Open de webapp dus één keer.
+- Standaard: `wss://surirent.sr/api/kiosk/ws`.
 - Handmatig: in Instellingen → Bon kan een adres ingevuld worden (heeft voorrang).
 - De service voegt `?device=KIOSK-ID` (of `&device=`) toe, zonder wachtwoord.
 - Socket.IO-adressen (`/socket.io/`) worden ondersteund (namespace `/`, ping/pong).

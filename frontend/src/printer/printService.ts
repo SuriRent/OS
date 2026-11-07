@@ -45,8 +45,9 @@ export function syncServiceConfig(cfg: ServiceConfig) {
 }
 
 // ---- WebSocket address -----------------------------------------------------
-// Learned from the webapp (the socket that delivered a PRINT_RECEIPT, else the first one
-// opened), or entered by hand in the settings (takes priority).
+// Default: the SuriRent kiosk WebSocket. A hand-entered address in the settings takes priority.
+// The socket the webapp uses is still noted (shown in the settings for reference).
+export const DEFAULT_WS_URL = "wss://surirent.sr/api/kiosk/ws";
 const LEARNED_KEY = "print_ws_url";
 const MANUAL_KEY = "print_ws_url_manual";
 let learned = "";
@@ -56,7 +57,7 @@ let manual = "";
 const isLocal = (u: string) => /^wss?:\/\/(localhost|127\.|10\.0\.2\.2)/i.test(u) || u.includes("/_expo/");
 
 function pushUrl() {
-  syncServiceConfig({ wsUrl: manual || learned });
+  syncServiceConfig({ wsUrl: manual || DEFAULT_WS_URL });
 }
 
 Promise.all([storage.getItem<string>(LEARNED_KEY, ""), storage.getItem<string>(MANUAL_KEY, "")]).then(([l, m]) => {

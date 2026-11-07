@@ -31,6 +31,7 @@ import { DEVICE_NAME, fcmTokenJs, getDeviceId, onFcmToken, onPushUrl } from "@/s
 import { NfcState, nfc, nfcState, nfcTagJs, subscribeNfc } from "@/src/nfc";
 import { PrinterDiagnostics } from "@/src/printer/PrinterDiagnostics";
 import { PageColors, STATUSBAR_HOOK_JS, isLightColor, parseStatusBarMessage } from "@/src/kiosk/statusBarColor";
+import { ADMIN_HOLD_JS, ADMIN_HOLD_MS, ADMIN_HOLD_MSG } from "@/src/kiosk/adminHold";
 import { syncServiceConfig } from "@/src/printer/printService";
 import { makeStyles, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -42,8 +43,6 @@ const KIOSK_URL =
   process.env.EXPO_PUBLIC_KIOSK_URL ?? "https://surirent.sr/login";
 const PIN_KEY = "kiosk_admin_pin";
 const DEFAULT_PIN = "1234";
-const TAP_TARGET = 5; // taps needed on the hidden corner
-const TAP_WINDOW_MS = 3000;
 
 export default function KioskScreen() {
   // Keep the screen awake for the whole time the kiosk is on screen.
@@ -54,8 +53,6 @@ export default function KioskScreen() {
   const styles = useStyles();
 
   const webRef = useRef<WebView<object>>(null);
-  const tapCount = useRef(0);
-  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
   const overlayHidden = useRef(false);
 
@@ -139,7 +136,19 @@ export default function KioskScreen() {
 
   const [pageColor, setPageColor] = useState<PageColors | null>(null);
 
+  // ---- Hidden admin entrance: hold the middle of the screen for 5 s ------
+  // (detected inside the web page, see src/kiosk/adminHold.ts; on the loading screen via onLongPress)
+  const openPin = useCallback(() => {
+    setPin("");
+    setPinError(false);
+    setPinVisible(true);
+  }, []);
+
   const onWebMessage = useCallback(async (data: string) => {
+    if (data.includes(ADMIN_HOLD_MSG)) {
+      openPin();
+      return;
+    }
     const barColor = parseStatusBarMessage(data);
     if (barColor) {
       setPageColor(barColor);
@@ -148,7 +157,7 @@ export default function KioskScreen() {
     const payload = parseReceiptMessage(data);
     if (!payload) return;
     await handleReceipt(payload);
-  }, []);
+  }, [openPin]);
 
   // ---- Kiosk lock lifecycle ---------------------------------------------
   const enterKiosk = useCallback(async () => {
@@ -189,22 +198,7 @@ export default function KioskScreen() {
     return () => sub.remove();
   }, [pinVisible]);
 
-  // ---- Hidden admin escape hatch ----------------------------------------
-  const registerTap = useCallback(() => {
-    tapCount.current += 1;
-    if (tapTimer.current) clearTimeout(tapTimer.current);
-    tapTimer.current = setTimeout(() => {
-      tapCount.current = 0;
-    }, TAP_WINDOW_MS);
 
-    if (tapCount.current >= TAP_TARGET) {
-      tapCount.current = 0;
-      if (tapTimer.current) clearTimeout(tapTimer.current);
-      setPin("");
-      setPinError(false);
-      setPinVisible(true);
-    }
-  }, []);
 
   const closePin = useCallback(() => {
     setPinVisible(false);
@@ -275,7 +269,7 @@ export default function KioskScreen() {
           if (nativeEvent.progress >= 0.65) hideOverlay();
         }}
         injectedJavaScriptBeforeContentLoaded={idJs + PRINT_HOOK_JS}
-        injectedJavaScript={idJs + PRINT_HOOK_JS + STATUSBAR_HOOK_JS}
+        injectedJavaScript={idJs + PRINT_HOOK_JS + STATUSBAR_HOOK_JS + ADMIN_HOLD_JS}
         onLoadEnd={() => {
           hideOverlay();
           if (kioskId) webRef.current?.injectJavaScript(pushInfoJs);
@@ -296,9 +290,17 @@ export default function KioskScreen() {
           style={[styles.loadingOverlay, { opacity: fade }]}
           testID="kiosk-loading"
         >
-          <View style={styles.loadingLogo}>
-            <Text style={styles.loadingLogoText}>SR</Text>
-          </View>
+          {/* Page not loaded (e.g. no internet): hold the logo 5 s for the admin PIN. */}
+          <Pressable
+            testID="admin-hold-loading"
+            onLongPress={openPin}
+            delayLongPress={ADMIN_HOLD_MS}
+            hitSlop={80}
+          >
+            <View style={styles.loadingLogo}>
+              <Text style={styles.loadingLogoText}>SR</Text>
+            </View>
+          </Pressable>
           <View style={styles.loadingTextWrap}>
             <Text style={styles.brandTitle}>SuriRent Kiosk</Text>
             <Text style={styles.loadingSubtitle}>Bezig met laden…</Text>
@@ -307,12 +309,6 @@ export default function KioskScreen() {
         </Animated.View>
       )}
 
-      {/* Invisible admin tap zone in the top-left corner. */}
-      <Pressable
-        testID="admin-tap-zone"
-        onPress={registerTap}
-        style={[styles.tapZone, { top: insets.top }]}
-      />
 
       {/* Print status toast, so printer problems are visible on the kiosk. */}
       {printStatus && (
@@ -446,7 +442,7 @@ const useStyles = makeStyles((colors) => ({
     alignItems: "center",
     justifyContent: "center",
     gap: 20,
-    pointerEvents: "none",
+    pointerEvents: "box-none", // only the logo (admin hold) catches touches
   },
   loadingLogo: {
     width: 96,
@@ -478,12 +474,6 @@ const useStyles = makeStyles((colors) => ({
     fontSize: 24,
     fontWeight: "800",
     letterSpacing: 0.5,
-  },
-  tapZone: {
-    position: "absolute",
-    left: 0,
-    width: 64,
-    height: 64,
   },
   printToast: {
     position: "absolute",

@@ -53,7 +53,7 @@ export default function KioskScreen() {
   const { colors } = useTheme();
   const styles = useStyles();
 
-  const webRef = useRef<WebView>(null);
+  const webRef = useRef<WebView<object>>(null);
   const tapCount = useRef(0);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
@@ -249,7 +249,7 @@ export default function KioskScreen() {
           button colour follows the page's bottom colour. */}
       <NavigationBar style={page && isLightColor(page.bottom) ? "dark" : "light"} />
 
-      <WebView
+      <WebView<object>
         ref={webRef}
         testID="kiosk-webview"
         source={{ uri: KIOSK_URL }}

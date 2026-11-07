@@ -118,3 +118,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Expo SDK 58 (RN 0.88.1, React 19.3): WebView ref typed as WebView<object>
 - template "lines" + size_mode "normal" → Normaal (large=L, medium=M vet, small=S); zonder size_mode Groot
 - Beheerdersingang: 5 s ingedrukt houden in het midden (injected JS in WebView, passieve listeners; loading-scherm: logo 5 s vasthouden). Oude 5-tik zone linksboven verwijderd.
+- Beheerdersingang: oranje voortgangsring boven de vinger tijdens 5 s vasthouden (verschijnt na 0,6 s)

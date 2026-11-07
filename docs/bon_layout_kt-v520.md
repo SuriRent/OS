@@ -64,3 +64,16 @@ De APK zet de printdichtheid (grijswaarde) op 500, start het printen en sluit af
 
 ## Kasbon (`template: "lines"`)
 De regels van de webapp worden precies zo geprint, altijd op **Groot**: normaal 30 px, `size: "large"` 42 px vet. Uitlijning en vet komen uit het bericht. Daarna volgen 3 lege regels.
+
+### `size_mode: "normal"`
+Met `size_mode: "normal"` print de APK een bon met `template: "lines"` op **Normaal**:
+
+| `size` van de regel | Grootte | Vet |
+|---|---|---|
+| geen / normaal | N, 24 px (26 tekens per regel) | volgens `bold` |
+| `"small"` | S, 26 px | volgens `bold` |
+| `"medium"` | M, 26 px | altijd vet |
+| `"large"` | L, 33,6 px | altijd vet |
+
+Zonder `size_mode` blijft alles op Groot zoals hierboven, en tellen `medium`/`small` als normale tekst. Kasbon en borgbon veranderen dus niet.
+Op de Bluetooth-printer betekent Normaal enkele hoogte; small en medium worden daar dubbel zo hoog, large dubbel zo groot.

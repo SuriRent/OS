@@ -80,12 +80,20 @@ internal object ReceiptFormat {
   /** template: "lines" → the webapp's own lines; null for the payment template. */
   private fun templateLines(r: JSONObject): List<Map<String, Any?>>? {
     if (r.optString("template") != "lines") return null
+    val normalMode = r.optString("size_mode") == "normal"
     val arr = decode(r.opt("lines")) as? JSONArray ?: return FEED
     return (0 until arr.length()).map { i ->
       val o = arr.opt(i) as? JSONObject ?: JSONObject().put("text", arr.opt(i)?.toString() ?: "")
       val align = o.optString("align").let { if (it == "center" || it == "right") it else "left" }
       val text = if (o.has("text") && !o.isNull("text")) o.get("text").toString() else ""
-      line(text, align, o.optBoolean("bold"), if (o.optString("size") == "large") FONT_LARGE else FONT_NORMAL)
+      // size_mode "normal": large → L, medium → M, small → S. Without size_mode only "large" counts.
+      val size = when {
+        o.optString("size") == "large" -> FONT_LARGE
+        normalMode && o.optString("size") == "medium" -> FONT_MEDIUM
+        normalMode && o.optString("size") == "small" -> FONT_SUB
+        else -> FONT_NORMAL
+      }
+      line(text, align, o.optBoolean("bold") || size == FONT_MEDIUM, size)
     } + FEED
   }
 

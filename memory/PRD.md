@@ -116,3 +116,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Bon: appartement en adres (vestiging) op aparte regels; optioneel veld openstaand_periode → "Maand(en): ..." onder Nog openstaand
 - Basis-URL webapp: https://surirent.sr/login; service-WebSocket standaard wss://surirent.sr/api/kiosk/ws
 - Expo SDK 58 (RN 0.88.1, React 19.3): WebView ref typed as WebView<object>
+- template "lines" + size_mode "normal" → Normaal (large=L, medium=M vet, small=S); zonder size_mode Groot

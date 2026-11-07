@@ -212,20 +212,26 @@ function hasFields(p: ReceiptPayload): boolean {
 function templateLines(p: ReceiptPayload): KtpLine[] | null {
   const r = p as unknown as Record<string, unknown>;
   if (r.template !== "lines") return null;
+  const normalMode = r.size_mode === "normal";
   const raw = decode(r.lines);
   if (!Array.isArray(raw)) return [];
   return raw.map((x) => {
     const o = (x && typeof x === "object" ? x : { text: x }) as Record<string, unknown>;
     const align = o.align === "center" || o.align === "right" ? o.align : "left";
-    return { text: String(o.text ?? ""), align, bold: o.bold === true, size: o.size === "large" ? 16 : 8 };
+    // size_mode "normal": large → L, medium → M, small → S. Without size_mode only "large" counts (kasbon/borgbon unchanged).
+    const size = o.size === "large" ? 16 : normalMode && o.size === "medium" ? 12 : normalMode && o.size === "small" ? 10 : 8;
+    return { text: String(o.text ?? ""), align, bold: o.bold === true || size === 12, size };
   });
 }
+
+/** template "lines" with size_mode "normal": print at Normaal instead of Groot. */
+const linesNormal = (p: ReceiptPayload) => (p as unknown as Record<string, unknown>).size_mode === "normal";
 
 /** Print-dialog HTML for template "lines". */
 function linesHtml(lines: KtpLine[]): string {
   const body = lines
     .map((l) => {
-      const cls = [l.align === "center" ? "c" : l.align === "right" ? "r" : "", l.bold ? "b" : "", l.size === 16 ? "big" : ""].join(" ");
+      const cls = [l.align === "center" ? "c" : l.align === "right" ? "r" : "", l.bold ? "b" : "", l.size === 16 ? "big" : l.size === 12 ? "mid" : l.size === 10 ? "sub" : ""].join(" ");
       return `<div class="${cls}">${esc(l.text) || "&nbsp;"}</div>`;
     })
     .join("\n");
@@ -234,7 +240,7 @@ function linesHtml(lines: KtpLine[]): string {
 html, body { margin: 0; background: #fff; }
 body { padding: 1.5mm 1.5mm 3mm; font-family: "DejaVu Sans Mono", "Courier New", monospace; font-size: 8pt; line-height: 1.3; }
 div { white-space: pre-wrap; word-break: break-word; }
-.c { text-align: center; } .r { text-align: right; } .b { font-weight: 700; } .big { font-size: 12pt; font-weight: 700; }
+.c { text-align: center; } .r { text-align: right; } .b { font-weight: 700; } .big { font-size: 12pt; font-weight: 700; } .mid { font-size: 10pt; font-weight: 700; } .sub { font-size: 9.5pt; }
 </style></head><body>
 ${body}
 </body></html>`;
@@ -453,7 +459,8 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
   try {
     const custom = templateLines(p);
     // Kasbon (template "lines") always at "Groot"; payment receipt at the chosen size.
-    const fontPx = custom ? KASBON_PX : textSizePx;
+    // size_mode "normal" → Normaal (0); other template "lines" → Groot.
+    const fontPx = custom ? (linesNormal(p) ? 0 : KASBON_PX) : textSizePx;
     const cols = colsFor(fontPx);
     const medCols = Math.floor(384 / ((fontPx || NORMAL_PX) * medScale(fontPx) * 0.6));
     const lines = custom ? [...custom, ...FEED] : receiptLines(p, cols, medCols);
@@ -478,7 +485,7 @@ async function printOnKtp(p: ReceiptPayload): Promise<string> {
 async function printReceiptOnBt(p: ReceiptPayload): Promise<string> {
   // Text size: Normaal → normal, Groot → double height.
   const custom = templateLines(p);
-  const scale = custom || textSizePx > 0 ? 1 : 0; // kasbon always "Groot"
+  const scale = custom ? (linesNormal(p) ? 0 : 1) : textSizePx > 0 ? 1 : 0; // kasbon "Groot" unless size_mode "normal"
   const cols = 32;
   const lines = wrapLines(custom ? [...custom, ...FEED] : receiptLines(p, cols), cols, 16);
   plog(`Bluetooth print naar ${getBtPrinter()?.name || getBtPrinter()?.address}: ${lines.length} regels, schaal ${scale}`);

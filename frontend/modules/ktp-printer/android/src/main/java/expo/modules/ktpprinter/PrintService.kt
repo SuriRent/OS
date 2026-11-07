@@ -252,7 +252,7 @@ class PrintService : Service() {
     if (c.btAddress.isNotEmpty()) {
       try {
         val lines = ReceiptFormat.wrap(ReceiptFormat.lines(r, 32), 32, 16)
-        BtEscPos.print(this, c.btAddress, BtEscPos.bytes(lines, if (c.textSizePx > 0 || r.optString("template") == "lines") 1 else 0))
+        BtEscPos.print(this, c.btAddress, BtEscPos.bytes(lines, if (isLines(r)) (if (r.optString("size_mode") == "normal") 0 else 1) else if (c.textSizePx > 0) 1 else 0))
         log('I', "Bon geprint op Bluetooth printer")
         setStatus("Laatste bon geprint op Bluetooth printer")
         return
@@ -265,12 +265,15 @@ class PrintService : Service() {
     setStatus("Printen mislukt: $ktpErr")
   }
 
+  private fun isLines(r: org.json.JSONObject) = r.optString("template") == "lines"
+
   /** null on success, else the error. */
   private fun printOnKtp(r: org.json.JSONObject, c: PrintServiceConfig): String? {
     val p = bindKtp() ?: return "KT-V520 printserver niet gevonden"
     return try {
       // Kasbon (template "lines") always at "Groot" (30px); payment receipt at the chosen size.
-      val px = if (r.optString("template") == "lines") 30 else c.textSizePx
+      // size_mode "normal" → Normaal (0); other template "lines" → Groot (30px).
+      val px = if (isLines(r)) (if (r.optString("size_mode") == "normal") 0 else 30) else c.textSizePx
       val base = if (px > 0) px else NORMAL_PX
       val cols = (384 / (base * 0.6)).toInt()
       val medCols = (384 / (base * (if (px > 0) 1.3 else 26.0 / NORMAL_PX) * 0.6)).toInt()

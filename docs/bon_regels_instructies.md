@@ -25,3 +25,6 @@ window.ReactNativeWebView.postMessage(JSON.stringify({
 
 ## Openstaande maand(en)
 Stuur in PRINT_RECEIPT het veld `openstaand_periode` (of `openstaande_maanden`) mee, als tekst ("Oktober 2026") of lijst (["Oktober 2026","November 2026"]). De bon toont dan onder "Nog openstaand" de regel `Maand(en): ...`.
+
+## size_mode: "normal"
+`{ type: "PRINT_RECEIPT", template: "lines", size_mode: "normal", lines: [...] }` → geprint op Normaal (N 24 px / 26 tekens). `size`: `"large"` = L (33,6 px, vet), `"medium"` = M (26 px, vet), `"small"` = S (26 px). Zonder `size_mode` blijft alles op Groot.

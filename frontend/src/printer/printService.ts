@@ -48,7 +48,7 @@ export function syncServiceConfig(cfg: ServiceConfig) {
 // ---- WebSocket address -----------------------------------------------------
 // Default: the SuriRent kiosk WebSocket. A hand-entered address in the settings takes priority.
 // The socket the webapp uses is still noted (shown in the settings for reference).
-export const DEFAULT_WS_URL = "wss://surirent.sr/api/kiosk/ws";
+export const DEFAULT_WS_URL = "wss://app.surirent.sr/api/kiosk/ws";
 const LEARNED_KEY = "print_ws_url";
 const MANUAL_KEY = "print_ws_url_manual";
 let learned = "";

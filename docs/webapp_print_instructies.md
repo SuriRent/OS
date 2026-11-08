@@ -1,6 +1,6 @@
 # Bon printen in de SuriRent webapp (window.print + @media print)
 
-Deze stappen zijn voor de **webapp** (surirent.sr). De APK hoeft hiervoor niet aangepast te worden:
+Deze stappen zijn voor de **webapp** (app.surirent.sr). De APK hoeft hiervoor niet aangepast te worden:
 - `window.print()` in de APK opent automatisch het Android-printvenster.
 - Een `PRINT_RECEIPT`-bericht opent ook het printvenster.
 

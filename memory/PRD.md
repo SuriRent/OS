@@ -120,3 +120,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Beheerdersingang: 5 s ingedrukt houden in het midden (injected JS in WebView, passieve listeners; loading-scherm: logo 5 s vasthouden). Oude 5-tik zone linksboven verwijderd.
 - Beheerdersingang: oranje voortgangsring boven de vinger tijdens 5 s vasthouden (verschijnt na 0,6 s)
 - Printer-service: vaste herverbinding elke 5 s, waakhond, netwerk-callbacks (onAvailable/onLost), status: 'Verbonden - wacht op printopdracht' / 'Verbinding verbroken - herverbinden...' / 'Fout: reden' (NL); printresultaat apart (lastPrint); UI herstart service als die gestopt is
+- Basis-URL terug naar https://app.surirent.sr/login; WS wss://app.surirent.sr/api/kiosk/ws

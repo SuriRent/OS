@@ -1,0 +1,30 @@
+{
+  "summary": "Printer auto-reconnect fix. I read PrintService.kt, KtpPrinterModule.kt, AndroidManifest.xml, printService.ts and PrintServiceSection.tsx. Kotlin cannot be compiled in this container. Static review found no compile errors and every requested behaviour (a-g) is present: fixed 5 s retry with no backoff, a gen counter that ignores events from old sockets (handled on the main thread), a 5 s watchdog with a 20 s stuck-attempt check, reconnect when the network comes back, the exact status strings, print results kept apart from the connection status, and the new permissions. tsc reports no errors in the changed files (the only errors are older NamedStyles errors in src/theme.ts). Web preview smoke test at 390x844: holding the SR logo for 5.5 s opens the PIN sheet, PIN 1234 unlocks, printer-diag-button opens the settings, and the Bon tab shows print-service-section, a disabled print-service-switch, status 'Niet beschikbaar in deze preview' and default 'Standaard: wss://surirent.sr/api/kiosk/ws'. No console or page errors. Only minor non-blocking notes found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Instellingen > Bon", "issues": ["On web, the print-service-switch is drawn at 40x20 px (below the 44 px minimum). The native Android Switch is fine."]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_15.json"],
+  "action_items": [
+    "(minor) PrintService.kt:88 - mark `gen` @Volatile. onMessage (line 302) reads it on the OkHttp thread; every other access is on the main thread.",
+    "(minor) PrintService.kt:249 - registerDefaultNetworkCallback needs API 24, but the module's build.gradle says minSdkVersion 21. This will raise a lint NewApi warning/error, though not a build failure. The app minSdk on SDK 58 is 24, so it is safe at runtime. Wrap it in `if (Build.VERSION.SDK_INT >= 24)` or set the module minSdkVersion to 24.",
+    "(optional, UX) After a dropped connection, 'Verbinding verbroken - herverbinden...' shows for only about 5 s. The first failed retry switches it to 'Fout: <raw OkHttp message>' (English, e.g. 'Failed to connect to ...' or 'Unable to resolve host ...') until the next success. This does reflect the real state; consider whether the user expects 'verbroken - herverbinden' while retries are running, and whether the reason should be translated to Dutch.",
+    "(optional) Consider also overriding onLost/onCapabilitiesChanged in the network callback to force a reconnect when the network changes while connected. Today a dead socket is only noticed by the ping (pingInterval 15 s, so up to about 30 s). During that window serviceHandlesWebSocket() still returns true, so the webapp route skips the receipt and it could be lost."
+  ],
+  "critical_code_review_comments": [
+    "Compile check (static) found no errors: imports resolve (okhttp3 Response/WebSocket/WebSocketListener, ServiceInfo, PackageManager); braces are balanced; `return@post` inside Handler.post SAM lambdas is valid; `private set` on companion vars assigned from the outer class is valid Kotlin (the old code already did this); smart cast of `response` in the onFailure `when` is valid; `response.code` is right for OkHttp 4.9.2; FOREGROUND_SERVICE_TYPE_SPECIAL_USE needs compileSdk 34+ (SDK 58 is fine).",
+    "(a) RETRY_MS=5000 is used for both scheduleRetry and the watchdog; there is no backoff left. (b) Every listener callback is posted to the main thread and dropped when myGen != gen; connect() does ++gen and cancels the old socket, so old onFailure/onClosed events are ignored. (c) The watchdog reconnects when !connected && (!connecting || attempt > 20 s) && !retryPending. This also covers the handshake hang that readTimeout(0) allows. (d) onAvailable reconnects when not connected. Note it fires once right after registration, so the first start may make one extra connect that cancels the other; harmless. (e) The status strings match exactly, and the no-URL case gives 'Fout: geen WebSocket-adres ingesteld' and is retried. (f) setLastPrint fills lastPrint and the notification subText; print results no longer call setStatus.",
+    "AndroidManifest.xml now has WAKE_LOCK, ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE. KtpPrinterModule.getServiceState returns lastPrint.",
+    "JS: serviceHandlesWebSocket = enabled && running && connected, as specified. PrintServiceSection statusLine logic is correct, auto-restart is throttled to once per 10 s, and 'Laatste print' only shows when the service is enabled and lastPrint is set.",
+    "onDestroy shuts down the worker. A late onMessage could then throw RejectedExecutionException on the OkHttp thread. OkHttp catches this and fails the socket, so it is harmless."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100% (web smoke); native code: static review only, not compiled or run"},
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The native foreground service (PrintService.kt) can only be verified in a real APK on the KT-V520. On web the native module is missing, so the status shows 'Niet beschikbaar in deze preview'. Admin entry: hold the SR logo (testID admin-hold-loading) for 5.5 s, enter PIN 1234, then printer-diag-button opens the settings (the Bon tab is the default)."
+}

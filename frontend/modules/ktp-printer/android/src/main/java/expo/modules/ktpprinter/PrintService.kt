@@ -34,6 +34,9 @@ private const val ACTION_RELOAD = "expo.modules.ktpprinter.RELOAD"
 private const val DEDUPE_MS = 15000L
 private const val KTP_PACKAGE = "com.kp.ktsdkservice"
 private const val KTP_ACTION = "com.kp.ktsdkservice.service.DeviceService"
+private const val RETRY_MS = 5000L // reconnect every 5 s until it works
+private const val S_CONNECTED = "Verbonden - wacht op printopdracht"
+private const val S_RECONNECTING = "Verbinding verbroken - herverbinden..."
 
 /**
  * "Printer altijd actief": foreground service that keeps a WebSocket open to the SuriRent
@@ -47,6 +50,8 @@ class PrintService : Service() {
     @Volatile var connected = false
       private set
     @Volatile var statusText = "Uit"
+      private set
+    @Volatile var lastPrint = ""
       private set
 
     fun start(context: Context) {
@@ -74,13 +79,37 @@ class PrintService : Service() {
   private val main = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor()
   private val http = OkHttpClient.Builder()
-    .pingInterval(25, TimeUnit.SECONDS)
+    .pingInterval(15, TimeUnit.SECONDS) // dead connection → onFailure within ~15-30 s
+    .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .build()
+  // All connection state is only touched on the main thread (listener events are posted there).
   private var ws: WebSocket? = null
-  private var wsKey = ""
-  private var backoffMs = 2000L
+  @Volatile private var gen = 0 // id of the current attempt; events from older sockets are ignored
+  private var droppedAt = 0L // when an open connection was last lost
+  private var connecting = false
+  private var attemptAt = 0L
   private var stopped = false
+  private var wakeLock: android.os.PowerManager.WakeLock? = null
+  private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+  private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
+  private var retryPending = false
+  private val retry = Runnable {
+    retryPending = false
+    connect(force = true)
+  }
+  private val watchdog = object : Runnable {
+    override fun run() {
+      if (stopped) return
+      val now = System.currentTimeMillis()
+      // Never hang: not connected and no attempt running (or an attempt stuck > 20 s) → reconnect.
+      if (!connected && (!connecting || now - attemptAt > 20000L) && !retryPending) {
+        log('W', "Waakhond: geen verbinding, opnieuw verbinden")
+        connect(force = true)
+      }
+      main.postDelayed(this, RETRY_MS)
+    }
+  }
   private var lastKey = ""
   private var lastPrintAt = 0L
   private var printer: AidlPrinter? = null
@@ -95,14 +124,19 @@ class PrintService : Service() {
     super.onCreate()
     running = true
     stopped = false
-    startInForeground("Verbinding maken...")
+    connected = false
+    startInForeground(S_RECONNECTING)
+    acquireLocks()
+    watchNetwork()
+    main.postDelayed(watchdog, RETRY_MS)
     log('I', "Gestart")
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    startInForeground(statusText.takeIf { running && it != "Uit" } ?: "Verbinding maken...")
-    if (intent?.action == ACTION_RELOAD) log('I', "Instellingen gewijzigd")
-    connect(force = intent?.action == ACTION_RELOAD)
+    startInForeground(statusText.takeIf { it != "Uit" } ?: S_RECONNECTING)
+    val reload = intent?.action == ACTION_RELOAD
+    if (reload) log('I', "Instellingen gewijzigd")
+    if (reload || (!connected && !connecting)) connect(force = true)
     return START_STICKY
   }
 
@@ -110,10 +144,19 @@ class PrintService : Service() {
     stopped = true
     running = false
     connected = false
+    connecting = false
     statusText = "Uit"
     main.removeCallbacksAndMessages(null)
+    gen++
     ws?.close(1000, "service gestopt")
     ws = null
+    netCallback?.let {
+      try {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it)
+      } catch (e: Exception) {}
+    }
+    try { wakeLock?.takeIf { it.isHeld }?.release() } catch (e: Exception) {}
+    try { wifiLock?.takeIf { it.isHeld }?.release() } catch (e: Exception) {}
     ktpConn?.let { try { unbindService(it) } catch (e: Exception) {} }
     worker.shutdown()
     log('I', "Gestopt")
@@ -136,6 +179,7 @@ class PrintService : Service() {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
     val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
+    if (lastPrint.isNotEmpty()) b.setSubText(lastPrint)
     return b.setContentTitle("SuriRent printer actief")
       .setContentText(text)
       .setSmallIcon(applicationInfo.icon)
@@ -154,10 +198,85 @@ class PrintService : Service() {
     }
   }
 
+  /** Connection status (shown in the settings and the notification). */
   private fun setStatus(text: String) {
     if (stopped) return
     statusText = text
-    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(text))
+    refreshNotification()
+  }
+
+  /** Result of the last print: shown next to (never instead of) the connection status. */
+  private fun setLastPrint(text: String) {
+    val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+    lastPrint = "$t $text"
+    main.post { if (!stopped) refreshNotification() }
+  }
+
+  private fun refreshNotification() {
+    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification(statusText))
+  }
+
+  // Keep CPU + Wi-Fi awake so the socket survives screen-off / idle (kiosk is on power).
+  private fun acquireLocks() {
+    try {
+      wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+        .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "SuriRent:PrintService").apply { setReferenceCounted(false); acquire() }
+    } catch (e: Exception) {
+      log('W', "WakeLock niet beschikbaar", e)
+    }
+    try {
+      @Suppress("DEPRECATION")
+      wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+        .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SuriRent:PrintService").apply { setReferenceCounted(false); acquire() }
+    } catch (e: Exception) {
+      log('W', "WifiLock niet beschikbaar", e)
+    }
+  }
+
+  // Network back → reconnect immediately instead of waiting for the next retry.
+  private fun watchNetwork() {
+    if (Build.VERSION.SDK_INT < 24) return
+    try {
+      val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+      var currentNet: android.net.Network? = null
+      val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+          main.post {
+            val switched = currentNet != null && currentNet != network
+            currentNet = network
+            if (stopped) return@post
+            if (!connected) {
+              log('I', "Netwerk beschikbaar, opnieuw verbinden")
+              connect(force = true)
+            } else if (switched) {
+              // e.g. Wi-Fi → mobile data: the old socket is dead, reconnect right away.
+              log('I', "Ander netwerk, opnieuw verbinden")
+              droppedAt = System.currentTimeMillis()
+              connect(force = true)
+            }
+          }
+        }
+
+        // Current network gone: don't wait for the ping timeout, mark as dropped right away.
+        override fun onLost(network: android.net.Network) {
+          main.post {
+            if (network != currentNet) return@post // late signal for an old network
+            currentNet = null
+            if (!stopped && connected) {
+              log('W', "Netwerk weggevallen")
+              droppedAt = System.currentTimeMillis()
+              gen++
+              ws?.cancel()
+              lost(gen, S_RECONNECTING)
+            }
+          }
+        }
+      }
+      cm.registerDefaultNetworkCallback(cb)
+      netCallback = cb
+    } catch (e: Exception) {
+      log('W', "Netwerk volgen niet mogelijk", e)
+    }
   }
 
   // ---- WebSocket ------------------------------------------------------------
@@ -172,32 +291,41 @@ class PrintService : Service() {
     return url
   }
 
+  /** New connection attempt (main thread). Any older socket is closed and ignored from now on. */
   private fun connect(force: Boolean = false) {
     if (stopped) return
-    val url = targetUrl()
-    if (!force && ws != null && url == wsKey) return
-    ws?.close(1000, "opnieuw verbinden")
+    if (!force && (connected || connecting)) return
+    main.removeCallbacks(retry)
+    retryPending = false
+    val myGen = ++gen
+    ws?.cancel()
     ws = null
     connected = false
+    val url = targetUrl()
     if (url.isEmpty()) {
-      setStatus("Geen WebSocket-adres ingesteld")
-      log('W', "Geen WebSocket-adres; open de webapp één keer of vul het adres in")
+      connecting = false
+      fail(myGen, "geen WebSocket-adres ingesteld")
       return
     }
-    wsKey = url
+    connecting = true
+    attemptAt = System.currentTimeMillis()
+    // Keep an error visible while retrying; otherwise show "reconnecting".
+    if (!statusText.startsWith("Fout:")) setStatus(S_RECONNECTING)
     log('I', "Verbinden met $url")
     val socketIo = url.contains("/socket.io/")
-    ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+    val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
-        if (webSocket !== ws) return
-        connected = true
-        backoffMs = 2000L
-        log('I', "Verbonden")
-        setStatus("Verbonden, wacht op printopdrachten")
+        main.post {
+          if (myGen != gen || stopped) return@post
+          connecting = false
+          connected = true
+          log('I', "Verbonden")
+          setStatus(S_CONNECTED)
+        }
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        if (webSocket !== ws) return
+        if (myGen != gen) return
         // Minimal Engine.IO / Socket.IO v4: open namespace + answer pings.
         if (socketIo) {
           if (text.startsWith("0{")) webSocket.send("40")
@@ -208,21 +336,63 @@ class PrintService : Service() {
         worker.execute { printReceipt(r) }
       }
 
-      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, "gesloten ($code $reason)")
+      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        webSocket.close(1000, null)
+      }
 
-      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-        lost(webSocket, "fout: ${t.message}${response?.let { " (HTTP ${it.code})" } ?: ""}")
-    })
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        main.post {
+          if (myGen != gen || stopped) return@post
+          log('W', "Verbinding gesloten door server ($code ${reason.ifEmpty { "-" }}), opnieuw over 5 s")
+          droppedAt = System.currentTimeMillis()
+          lost(myGen, S_RECONNECTING)
+        }
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        main.post {
+          if (myGen != gen || stopped) return@post
+          val why = when {
+            response != null -> "server weigert verbinding (HTTP ${response.code})"
+            t is java.net.UnknownHostException -> "geen internet of server onbekend"
+            t is java.net.SocketTimeoutException -> "time-out, server reageert niet"
+            t is java.net.ConnectException -> "server niet bereikbaar"
+            t is javax.net.ssl.SSLException -> "beveiligde verbinding mislukt"
+            t is java.io.IOException -> "netwerkfout (${t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName})"
+            else -> t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+          }
+          log('W', "Verbinding mislukt: $why, opnieuw over 5 s", t)
+          // Dropped (or dropped < 30 s ago and still retrying) = "verbroken"; otherwise an error.
+          if (connected) droppedAt = System.currentTimeMillis()
+          if (System.currentTimeMillis() - droppedAt < 30000L) lost(myGen, S_RECONNECTING) else fail(myGen, why)
+        }
+      }
+    }
+    ws = http.newWebSocket(Request.Builder().url(url).build(), listener)
   }
 
-  private fun lost(webSocket: WebSocket, why: String) {
-    if (webSocket !== ws || stopped) return
+  private fun lost(myGen: Int, status: String) {
+    if (myGen != gen) return
     ws = null
     connected = false
-    log('W', "Verbinding $why, opnieuw over ${backoffMs / 1000}s")
-    setStatus("Geen verbinding, opnieuw proberen...")
-    main.postDelayed({ connect() }, backoffMs)
-    backoffMs = (backoffMs * 2).coerceAtMost(60000L)
+    connecting = false
+    setStatus(status)
+    scheduleRetry()
+  }
+
+  private fun scheduleRetry() {
+    main.removeCallbacks(retry)
+    retryPending = true
+    main.postDelayed(retry, RETRY_MS)
+  }
+
+  private fun fail(myGen: Int, why: String) {
+    if (myGen != gen) return
+    ws = null
+    connected = false
+    connecting = false
+    setStatus("Fout: $why")
+    scheduleRetry()
   }
 
   // ---- Printing (worker thread) --------------------------------------------
@@ -246,7 +416,7 @@ class PrintService : Service() {
     lastPrintAt = System.currentTimeMillis()
     val ktpErr = printOnKtp(r, c)
     if (ktpErr == null) {
-      setStatus("Laatste bon geprint op KT-V520")
+      setLastPrint("Bon geprint op KT-V520")
       return
     }
     if (c.btAddress.isNotEmpty()) {
@@ -254,15 +424,15 @@ class PrintService : Service() {
         val lines = ReceiptFormat.wrap(ReceiptFormat.lines(r, 32), 32, 16)
         BtEscPos.print(this, c.btAddress, BtEscPos.bytes(lines, if (isLines(r)) (if (r.optString("size_mode") == "normal") 0 else 1) else if (c.textSizePx > 0) 1 else 0))
         log('I', "Bon geprint op Bluetooth printer")
-        setStatus("Laatste bon geprint op Bluetooth printer")
+        setLastPrint("Bon geprint op Bluetooth printer")
         return
       } catch (e: Exception) {
         log('E', "Bluetooth print mislukt", e)
-        setStatus("Printen mislukt: ${e.message}")
+        setLastPrint("Printen mislukt: ${e.message}")
         return
       }
     }
-    setStatus("Printen mislukt: $ktpErr")
+    setLastPrint("Printen mislukt: $ktpErr")
   }
 
   private fun isLines(r: org.json.JSONObject) = r.optString("template") == "lines"

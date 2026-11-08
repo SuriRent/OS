@@ -1,0 +1,31 @@
+{
+  "summary": "Re-review of the follow-up edits to PrintService.kt. This was a static review only: Kotlin cannot be compiled here. All 5 requested changes are present and correct, with no compile errors or logic races found. The reconnect loop still runs every 5 s (RETRY_MS for both scheduleRetry and the watchdog). Web smoke test at 390x844 passes: hold admin-hold-loading 5.5 s, PIN 1234, printer-diag-button, then print-service-section shows the status 'Niet beschikbaar in deze preview'. 0 console or page errors. No deprecated Expo packages involved.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_16.json"],
+  "action_items": [
+    "(optional, minor) PrintService.kt:252 onLost: with registerDefaultNetworkCallback, onLost(old) can arrive after onAvailable(new) and after the new socket is already connected. It would then cancel a good connection, which only heals on the next 5 s retry. To avoid this, ignore onLost when `network != cm.activeNetwork` (or keep the current Network from onAvailable and compare).",
+    "(optional, minor) PrintService.kt:242 onAvailable does nothing while `connected` is true. If the default network switches (for example Wi-Fi to mobile) and no onLost comes, the old socket is only found dead by the ping (up to about 30 s). You could reconnect in onAvailable when the network differs from the one the socket was opened on.",
+    "(optional, cosmetic) PrintService.kt:350: other IOExceptions (NoRouteToHostException, SocketException 'Connection reset', EOFException, ProtocolException) still show the raw English OkHttp message. You could add a Dutch fallback, e.g. `t is java.io.IOException -> \"netwerkfout\"`."
+  ],
+  "critical_code_review_comments": [
+    "(1) `@Volatile private var gen` (line 88): correct. Writes happen only on the main thread (connect ++gen, onLost gen++, onDestroy gen++). The only read off the main thread is onMessage on the OkHttp thread, and volatile makes that read safe.",
+    "(2) watchNetwork() returns early when SDK_INT < 24 (line 238). Android lint understands this early-return check, so the NewApi warning for registerDefaultNetworkCallback is gone even with module minSdkVersion 21. If it returns, netCallback stays null, so the unregister in onDestroy is skipped safely.",
+    "(3) droppedAt is set in onClosed (336), in onFailure only when it was connected (354), and in onLost (256). It starts at 0, so a first-start failure shows 'Fout: <reden>' straight away. A drop shows 'Verbinding verbroken - herverbinden...' for 30 s of retries, then 'Fout: <reden>'. The first connect after a drop keeps the reconnecting status because it does not start with 'Fout:'. This matches the requirement and the status never goes stale.",
+    "(4) The exception classes are fully qualified and all exist: java.net.UnknownHostException, java.net.SocketTimeoutException, java.net.ConnectException, javax.net.ssl.SSLException. The when order is right: ConnectException and SocketTimeoutException are not subclasses of each other. The `response != null -> response.code` smart cast works because `response` is a function parameter, and `.code` is the correct OkHttp 4.9.2 property.",
+    "(5) onLost while connected: droppedAt=now, gen++, ws.cancel(), then lost(gen, S_RECONNECTING). Because the current gen is passed, the myGen==gen check passes, so the event is not ignored. The cancelled socket's onFailure carries the old myGen, so it is dropped in main.post (myGen != gen). No double scheduling: scheduleRetry() first calls removeCallbacks(retry). The watchdog is held off by retryPending=true. A later onAvailable calls connect(force), which removes the pending retry and makes exactly one attempt. With no network, the retry still fires every 5 s and fails quickly (UnknownHost), keeping the status 'verbroken' for 30 s, then 'Fout: geen internet of server onbekend'.",
+    "onLost while not connected (an attempt is in progress) does nothing on purpose. The attempt fails on its own, onFailure runs, and a retry is scheduled. The watchdog covers a stuck handshake after 20 s.",
+    "No compile issues found. droppedAt, gen, ws and lost() are private members of the outer class, used from the anonymous NetworkCallback and WebSocketListener objects, which is allowed. The `return@post` labels are valid."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100% (web smoke 5/5); native: static review only, not compiled or run"},
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "PrintService.kt can only be verified in a real APK on the KT-V520. Web shows 'Niet beschikbaar in deze preview'. Admin entry: hold admin-hold-loading for 5.5 s, PIN 1234, then printer-diag-button (the Bon tab is the default)."
+}

@@ -5,7 +5,7 @@ import { storage } from "@/src/utils/storage";
 
 // "Printer altijd actief": Android foreground service in modules/ktp-printer (PrintService.kt)
 // that keeps its own WebSocket open and prints also when the app is closed.
-export type ServiceState = { enabled: boolean; running: boolean; connected: boolean; status: string };
+export type ServiceState = { enabled: boolean; running: boolean; connected: boolean; status: string; lastPrint?: string };
 type ServiceConfig = {
   wsUrl?: string;
   deviceId?: string;
@@ -32,11 +32,12 @@ export async function setServiceEnabled(on: boolean): Promise<void> {
   await svc?.setServiceEnabled(on);
 }
 
-/** True when the service prints WebSocket receipts (the webapp route then skips them). */
+/** True when the service is connected and prints WebSocket receipts (the webapp route then skips them). */
 export function serviceHandlesWebSocket(): boolean {
   if (!svc) return false;
   const s = svc.getServiceState();
-  return s.enabled && s.running;
+  // Not connected (reconnecting / error) → the webapp route keeps printing, nothing gets lost.
+  return s.enabled && s.running && s.connected;
 }
 
 /** Push (part of) the print settings to the service. */

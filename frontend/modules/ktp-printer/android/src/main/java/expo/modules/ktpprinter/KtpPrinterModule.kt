@@ -87,6 +87,7 @@ class KtpPrinterModule : Module() {
         "running" to PrintService.running,
         "connected" to PrintService.connected,
         "status" to PrintService.statusText,
+        "lastPrint" to PrintService.lastPrint,
       )
     }
 

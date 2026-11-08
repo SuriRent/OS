@@ -1,0 +1,30 @@
+{
+  "summary": "Static review of the last edit to PrintService.kt: watchNetwork() and the onFailure reason mapping. No Kotlin or Gradle toolchain is available in this container, so the code was reviewed by reading it, not compiled or run. All 3 requested changes are correct. No compile errors were found and there is no regression vs iteration_16: the reconnect still runs every 5 s (RETRY_MS) and only one retry is scheduled at a time. No UI tests were run because the UI has not changed since iteration 16. No deprecated Expo packages are involved.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_17.json"],
+  "action_items": [
+    "(optional, cosmetic) PrintService.kt:361: `t.message ?: t.javaClass.simpleName` only handles null. An empty message would show 'netwerkfout ()'. Consider `t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName`, as the else branch already does."
+  ],
+  "critical_code_review_comments": [
+    "COMPILE (1): `var currentNet: android.net.Network?` (line 241) is a local var captured and changed inside the anonymous NetworkCallback object and inside the nested `main.post { }` lambdas. Kotlin allows this: captured mutable locals are wrapped in a Ref.ObjectRef. The checks `currentNet != null && currentNet != network` and `network != currentNet` are plain equality checks and need no smart cast, so the code compiles.",
+    "COMPILE (2): the `return@post` labels in onAvailable (247) and onLost (263) are valid. They refer to the lambda passed to Handler.post(Runnable) through SAM conversion. This is the same pattern as the listener callbacks that already passed review.",
+    "THREADING: currentNet is only read and written inside main.post, so on the main thread. This matches the class rule that all connection state is touched only on the main thread, so there is no race. onDestroy calls removeCallbacksAndMessages(null) and unregisters the callback, and any late post is stopped by the `stopped` check. The assignment `currentNet = network` happens before that check, which is harmless.",
+    "LOGIC onAvailable: the first call, made right after registerDefaultNetworkCallback, has currentNet == null, so switched == false. currentNet is set and connect() runs only if not connected. On a switch while connected (Wi-Fi to mobile), the code sets droppedAt=now and calls connect(force=true). connect() sets connected=false and cancels the old socket; the old socket's onFailure is then ignored because gen changed. The status becomes 'Verbinding verbroken - herverbinden...' because the old status was S_CONNECTED, not 'Fout:'. If the new attempt fails, droppedAt is less than 30 s old, so lost() keeps the 'verbroken' status and schedules one retry. This is correct.",
+    "LOGIC onLost: a late onLost for an old network (A) after onAvailable(B) is now ignored (network != currentNet), which fixes the iteration_16 finding. If onLost(A) comes before onAvailable(B), it cancels the socket and calls lost(); then onAvailable(B), with currentNet null and not connected, calls connect(force), which removes the pending retry and makes one attempt. If onLost comes while an attempt is in progress, the code only clears currentNet, and the attempt ends through onFailure, which schedules the retry (same behaviour as before).",
+    "LOGIC reason mapping: UnknownHostException, SocketTimeoutException (an InterruptedIOException), ConnectException (a SocketException) and SSLException are all subclasses of IOException and are listed before the new `t is java.io.IOException` fallback, so the specific Dutch messages still win. `response != null` comes first, so a handshake ProtocolException with an HTTP response still shows the HTTP code. The new branch catches NoRouteToHost, 'Connection reset', EOFException and similar errors as 'netwerkfout (...)'. The `when` is still exhaustive thanks to the else branch.",
+    "RETRY LOOP: no change. scheduleRetry() still calls removeCallbacks before postDelayed(RETRY_MS). connect() clears retryPending. The watchdog still checks `!retryPending`. The new onAvailable reconnect paths go through connect(force), which cancels any pending retry, so a retry is never scheduled twice.",
+    "Informational, not a regression: onAvailable with `!connected` also restarts an attempt that is still in progress. At startup this can cause 2 quick attempts (onStartCommand, then the first onAvailable), and the first one is cancelled. This is harmless and was already the behaviour in iteration 16."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "Static review 3/3 changes correct; native code not compiled (no Kotlin toolchain) or run"},
+  "seed_data_creation": "none",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "PrintService.kt can only be verified for real in an APK on the KT-V520; this container has no kotlinc or gradle. On web, the print service section shows 'Niet beschikbaar in deze preview'. Admin entry: hold admin-hold-loading for 5.5 s, PIN 1234, then printer-diag-button."
+}

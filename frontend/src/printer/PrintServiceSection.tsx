@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Switch, Text, TextInput, View } from "react-native";
 
 import {
@@ -19,7 +19,16 @@ export function PrintServiceSection() {
   const [state, setState] = useState<ServiceState>(getServiceState());
   const [manual, setManual] = useState(getWsUrls().manual);
   const learned = getWsUrls().learned;
-  const refresh = useCallback(() => setState(getServiceState()), []);
+  const lastRestart = useRef(0);
+  const refresh = useCallback(() => {
+    const s = getServiceState();
+    // Switched on but not running (killed by Android) → start it again, at most every 10 s.
+    if (s.enabled && !s.running && Date.now() - lastRestart.current > 10000) {
+      lastRestart.current = Date.now();
+      setServiceEnabled(true);
+    }
+    setState(s);
+  }, []);
 
   useEffect(() => {
     const t = setInterval(refresh, 2000);
@@ -30,6 +39,14 @@ export function PrintServiceSection() {
     await setServiceEnabled(on);
     setTimeout(refresh, 500);
   };
+
+  const statusLine = !serviceSupported
+    ? "Niet beschikbaar in deze preview"
+    : !state.enabled
+      ? "Status: Uit"
+      : !state.running
+        ? "Status: Fout: service draait niet - herstarten..."
+        : `Status: ${state.status}`;
 
   return (
     <View style={styles.box} testID="print-service-section">
@@ -46,9 +63,17 @@ export function PrintServiceSection() {
           trackColor={{ true: colors.brandPrimary, false: colors.border }}
         />
       </View>
-      <Text style={[styles.value, state.connected ? styles.ok : state.enabled ? styles.err : null]} testID="print-service-status">
-        {serviceSupported ? `Status: ${state.enabled ? state.status : "Uit"}` : "Niet beschikbaar in deze preview"}
+      <Text
+        style={[styles.value, state.enabled && state.running && state.connected ? styles.ok : state.enabled ? styles.err : null]}
+        testID="print-service-status"
+      >
+        {statusLine}
       </Text>
+      {!!state.enabled && !!state.lastPrint && (
+        <Text style={styles.hint} testID="print-service-last-print">
+          Laatste print: {state.lastPrint}
+        </Text>
+      )}
       <Text style={styles.label}>WebSocket-adres</Text>
       <Text style={styles.value} selectable testID="print-service-default">
         Standaard: {DEFAULT_WS_URL}

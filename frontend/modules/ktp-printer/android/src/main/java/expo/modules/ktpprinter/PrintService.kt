@@ -31,6 +31,7 @@ private const val TAG = "PrintService"
 private const val CHANNEL_ID = "surirent_printer"
 private const val NOTIFICATION_ID = 5201
 private const val ACTION_RELOAD = "expo.modules.ktpprinter.RELOAD"
+private const val ACTION_REPOST = "expo.modules.ktpprinter.REPOST"
 private const val DEDUPE_MS = 15000L
 private const val KTP_PACKAGE = "com.kp.ktsdkservice"
 private const val KTP_ACTION = "com.kp.ktsdkservice.service.DeviceService"
@@ -64,8 +65,13 @@ class PrintService : Service() {
     }
 
     fun stop(context: Context) {
+      PrintKeepAlive.cancel(context)
       context.stopService(Intent(context, PrintService::class.java))
     }
+
+    fun ignoresBatteryOptimizations(context: Context): Boolean =
+      Build.VERSION.SDK_INT < 23 ||
+        (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(context.packageName)
 
     fun reload(context: Context) {
       try {
@@ -129,18 +135,35 @@ class PrintService : Service() {
     acquireLocks()
     watchNetwork()
     main.postDelayed(watchdog, RETRY_MS)
+    // Alarm every minute: brings the service back if Android / the user kills the app process.
+    PrintKeepAlive.schedule(this, KEEPALIVE_MS)
     log('I', "Gestart")
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     startInForeground(statusText.takeIf { it != "Uit" } ?: S_RECONNECTING)
+    if (intent == null) log('I', "Door Android opnieuw gestart")
+    if (intent?.action == ACTION_REPOST) return START_STICKY // notification swiped away → shown again
     val reload = intent?.action == ACTION_RELOAD
     if (reload) log('I', "Instellingen gewijzigd")
     if (reload || (!connected && !connecting)) connect(force = true)
     return START_STICKY
   }
 
+  // App swiped away from recents: the service keeps running (stopWithTask=false). Some devices
+  // still kill the process; the alarm then restarts the service within a few seconds.
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    log('I', "App weggeveegd, service blijft actief")
+    if (cfg.enabled) PrintKeepAlive.schedule(this, 3000L)
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onDestroy() {
+    // Not switched off by the user (Android stopped us) → come back in a few seconds.
+    if (cfg.enabled) {
+      log('W', "Onverwacht gestopt, herstart over 3 s")
+      PrintKeepAlive.schedule(this, 3000L)
+    }
     stopped = true
     running = false
     connected = false
@@ -178,13 +201,23 @@ class PrintService : Service() {
     val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+    // Android 14+ lets the user swipe the notification away: show it again right away.
+    val repost = PendingIntent.getService(
+      this, 1, Intent(this, PrintService::class.java).setAction(ACTION_REPOST),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
     val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else @Suppress("DEPRECATION") Notification.Builder(this)
     if (lastPrint.isNotEmpty()) b.setSubText(lastPrint)
-    return b.setContentTitle("SuriRent printer actief")
+    if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+    return b.setContentTitle(if (connected) "SuriRent printer: verbonden" else "SuriRent printer: herverbinden")
       .setContentText(text)
       .setSmallIcon(applicationInfo.icon)
       .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setShowWhen(false)
+      .setCategory(Notification.CATEGORY_SERVICE)
       .setContentIntent(open)
+      .setDeleteIntent(repost)
       .build()
   }
 

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, Switch, Text, TextInput, View } from "react-native";
 
+import { TestResult, testWebSocket, testWebapp } from "@/src/printer/connectionTest";
 import {
   DEFAULT_WS_URL,
   ServiceState,
   getServiceState,
   getWsUrls,
+  requestBatteryExemption,
   serviceSupported,
   setManualWsUrl,
   setServiceEnabled,
@@ -37,7 +39,21 @@ export function PrintServiceSection() {
 
   const toggle = async (on: boolean) => {
     await setServiceEnabled(on);
+    // Without this Android may not restart the service after the app is swiped away.
+    if (on && getServiceState().batteryOk === false) requestBatteryExemption();
     setTimeout(refresh, 500);
+  };
+
+  const [testing, setTesting] = useState(false);
+  const [results, setResults] = useState<TestResult[]>([]);
+  const runTest = async () => {
+    setTesting(true);
+    setResults([]);
+    // Save a typed (unsaved) address first so the test uses what is on screen.
+    if (manual !== getWsUrls().manual) await setManualWsUrl(manual);
+    const r = await Promise.all([testWebapp(), testWebSocket()]);
+    setResults(r);
+    setTesting(false);
   };
 
   const statusLine = !serviceSupported
@@ -74,6 +90,16 @@ export function PrintServiceSection() {
           Laatste print: {state.lastPrint}
         </Text>
       )}
+      {state.enabled && state.batteryOk === false && (
+        <View style={styles.box} testID="print-service-battery">
+          <Text style={[styles.hint, styles.err]}>
+            Batterijbeperking staat aan: Android kan de service stoppen als de app wordt weggeveegd.
+          </Text>
+          <Pressable style={styles.btn} onPress={requestBatteryExemption} testID="print-service-battery-button">
+            <Text style={styles.btnText}>Batterijbeperking uitzetten</Text>
+          </Pressable>
+        </View>
+      )}
       <Text style={styles.label}>WebSocket-adres</Text>
       <Text style={styles.value} selectable testID="print-service-default">
         Standaard: {DEFAULT_WS_URL}
@@ -97,6 +123,20 @@ export function PrintServiceSection() {
       <Pressable style={styles.btn} onPress={() => setManualWsUrl(manual)} testID="print-service-save">
         <Text style={styles.btnText}>Adres opslaan</Text>
       </Pressable>
+      <Text style={styles.label}>Verbindingstest</Text>
+      <Pressable
+        style={[styles.btn, testing && styles.btnBusy]}
+        onPress={runTest}
+        disabled={testing}
+        testID="connection-test-button"
+      >
+        <Text style={styles.btnText}>{testing ? "Bezig met testen..." : "Verbinding testen"}</Text>
+      </Pressable>
+      {results.map((r) => (
+        <Text key={r.label} style={[styles.value, r.ok ? styles.ok : styles.err]} testID="connection-test-result">
+          {r.ok ? "✓" : "✗"} {r.label}: {r.detail}
+        </Text>
+      ))}
     </View>
   );
 }
@@ -122,4 +162,5 @@ const useStyles = makeStyles((colors) => ({
   },
   btn: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start", paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.brandPrimary },
   btnText: { color: colors.onBrandPrimary, fontWeight: "700", fontSize: 14 },
+  btnBusy: { opacity: 0.6 },
 }));

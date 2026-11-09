@@ -112,6 +112,7 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Instellingen > Bon: Voorbeeldbon printen + papierstatus KT-V520 (vernieuwbaar)
 - Instellingen > Bon: Voorbeeld-kasbon (template lines)
 - Printer altijd actief: Foreground Service (modules/ktp-printer PrintService.kt) met eigen WebSocket (?device=KIOSK-ID), KTP + BT ESC/POS, boot-start, schakelaar in Instellingen > Bon. WS-URL geleerd uit webapp of handmatig. Docs: docs/printer_altijd_actief.md
+- Overleeft wegvegen/afsluiten app: stopWithTask=false, onTaskRemoved/onDestroy herstart-alarm, waakhond-alarm elke minuut (PrintKeepAlive in PrintBootReceiver.kt), melding komt terug na wegvegen, verzoek batterijbeperking uitzetten (requestBatteryExemption, batteryOk in getServiceState).
 - Kasbon (template lines) altijd op tekstgrootte Groot (KTP 30px / BT dubbele hoogte)
 - Bon: appartement en adres (vestiging) op aparte regels; optioneel veld openstaand_periode → "Maand(en): ..." onder Nog openstaand
 - Basis-URL webapp: https://surirent.sr/login; service-WebSocket standaard wss://surirent.sr/api/kiosk/ws
@@ -121,3 +122,4 @@ Android kiosk-launcher app in React Native (Expo). Requirements:
 - Beheerdersingang: oranje voortgangsring boven de vinger tijdens 5 s vasthouden (verschijnt na 0,6 s)
 - Printer-service: vaste herverbinding elke 5 s, waakhond, netwerk-callbacks (onAvailable/onLost), status: 'Verbonden - wacht op printopdracht' / 'Verbinding verbroken - herverbinden...' / 'Fout: reden' (NL); printresultaat apart (lastPrint); UI herstart service als die gestopt is
 - Basis-URL terug naar https://app.surirent.sr/login; WS wss://app.surirent.sr/api/kiosk/ws
+- Instellingen > Bon: Verbindingstest (webapp HTTPS + kiosk WebSocket met ?device=ID, 8 s time-out)

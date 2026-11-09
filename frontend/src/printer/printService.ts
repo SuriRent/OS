@@ -5,7 +5,14 @@ import { storage } from "@/src/utils/storage";
 
 // "Printer altijd actief": Android foreground service in modules/ktp-printer (PrintService.kt)
 // that keeps its own WebSocket open and prints also when the app is closed.
-export type ServiceState = { enabled: boolean; running: boolean; connected: boolean; status: string; lastPrint?: string };
+export type ServiceState = {
+  enabled: boolean;
+  running: boolean;
+  connected: boolean;
+  status: string;
+  lastPrint?: string;
+  batteryOk?: boolean; // app is exempt from battery optimisation (service can restart after swipe)
+};
 type ServiceConfig = {
   wsUrl?: string;
   deviceId?: string;
@@ -17,6 +24,7 @@ type ServiceNative = {
   setServiceConfig(cfg: ServiceConfig): Promise<void>;
   setServiceEnabled(on: boolean): Promise<boolean>;
   getServiceState(): ServiceState;
+  requestBatteryExemption?(): void;
 };
 const native =
   Platform.OS === "android" ? requireOptionalNativeModule<ServiceNative & { getServiceState?: unknown }>("KtpPrinter") : null;
@@ -30,6 +38,11 @@ export function getServiceState(): ServiceState {
 
 export async function setServiceEnabled(on: boolean): Promise<void> {
   await svc?.setServiceEnabled(on);
+}
+
+/** Opens the Android "no battery limits" prompt (no-op when already allowed). */
+export function requestBatteryExemption() {
+  svc?.requestBatteryExemption?.();
 }
 
 /** True when the service is connected and prints WebSocket receipts (the webapp route then skips them). */

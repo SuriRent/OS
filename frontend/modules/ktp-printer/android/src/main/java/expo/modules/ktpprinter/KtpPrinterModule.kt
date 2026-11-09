@@ -88,7 +88,28 @@ class KtpPrinterModule : Module() {
         "connected" to PrintService.connected,
         "status" to PrintService.statusText,
         "lastPrint" to PrintService.lastPrint,
+        "batteryOk" to PrintService.ignoresBatteryOptimizations(context),
       )
+    }
+    // Ask Android not to limit the app in the background (needed to restart the service
+    // after the app is swiped away on many devices).
+    Function("requestBatteryExemption") {
+      if (Build.VERSION.SDK_INT >= 23 && !PrintService.ignoresBatteryOptimizations(context)) {
+        try {
+          context.startActivity(
+            Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+              .setData(android.net.Uri.parse("package:${context.packageName}"))
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          )
+        } catch (e: Exception) {
+          log('W', "Batterij-instelling openen mislukt", e)
+          try {
+            context.startActivity(
+              Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+          } catch (e2: Exception) {}
+        }
+      }
     }
 
     OnDestroy { unbind() }
